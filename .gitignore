@@ -13,3 +13,7 @@
 !/web/index.html
 !/web/style.css
 !/web/app.js
+!/web/analysis.js
+!/tests/
+/tests/*
+!/tests/analysis.test.cjs

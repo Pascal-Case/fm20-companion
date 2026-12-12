@@ -22,6 +22,7 @@ use windows::{
 fn document() -> String {
     include_str!("../web/index.html")
         .replace("/*STYLE*/", include_str!("../web/style.css"))
+        .replace("/*ANALYSIS*/", include_str!("../web/analysis.js"))
         .replace("/*APP*/", include_str!("../web/app.js"))
 }
 
@@ -30,8 +31,12 @@ pub fn export(dir: &Path) -> Result<()> {
     let s = Sources::open(dir);
     ensure!(s.squad.is_some(), "내보낼 명단이 없습니다");
     let mut data = serde_json::json!({"static":true, "squad":s.squad, "save":s.snapshot});
+    if let Some(o) = data["squad"].as_object_mut() {
+        o.remove("source");
+    }
     if let Some(o) = data["save"].as_object_mut() {
         o.remove("source");
+        o.remove("baseline");
         if let Some(rows) = o.get_mut("players").and_then(|v| v.as_array_mut()) {
             for p in rows.iter_mut().filter_map(|v| v.as_object_mut()) {
                 p.remove("condition_candidate");
@@ -222,4 +227,43 @@ pub fn show(rx: &Receiver<Update>, dir: &Path) -> Result<()> {
         let _ = controller.Close();
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn export_embeds_analysis_and_omits_source_names() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!(
+            "fm20-export-test-{}-{}",
+            std::process::id(),
+            crate::now()
+        ));
+        std::fs::create_dir(&dir)?;
+        let roster = serde_json::json!({
+            "source":"test-roster.html", "file_modified_unix_ms":1,
+            "players":[{"이름":"<Blue & Green>", "포지션":"ST", "현재 기량":"90", "잠재 기량":"110"}]
+        });
+        let snapshot = serde_json::json!({
+            "source":"test-career.fm", "baseline":"test-roster.html", "baseline_modified_unix_ms":1,
+            "players":[], "unmatched":[], "year":2024, "day_code":1, "file_modified_unix_ms":2,
+            "source_size":1, "imported_unix_ms":3, "ca_differences":0, "pa_differences":0
+        });
+        std::fs::write(dir.join("squad.json"), roster.to_string())?;
+        std::fs::write(dir.join("save_squad.json"), snapshot.to_string())?;
+        export(&dir)?;
+        let html = std::fs::read_to_string(dir.join("analysis.html"))?;
+        for file in ["squad.json", "save_squad.json", "analysis.html"] {
+            std::fs::remove_file(dir.join(file))?;
+        }
+        std::fs::remove_dir(dir)?;
+        assert!(html.contains(include_str!("../web/analysis.js")));
+        assert!(html.contains(r#""day_code":1"#));
+        assert!(html.contains(r"\u003cBlue \u0026 Green\u003e"));
+        assert!(!html.contains("test-roster.html"));
+        assert!(!html.contains("test-career.fm"));
+        assert!(!html.contains("/*REPORT*/"));
+        Ok(())
+    }
 }

@@ -1,0 +1,117 @@
+'use strict'
+const {test} = require('node:test')
+const assert = require('node:assert/strict')
+const A = require('../web/analysis.js')
+
+function fixture(id,us=0,competition='League') {
+  const home = {id:1,score:1,shots:8,on_target:3,passes:10,completed:9}
+  const away = {id:2,score:2,shots:4,on_target:2,passes:2,completed:1}
+  return {id,us,date:`2024-02-${String(id).padStart(2,'0')}`,competition,lineup:[],
+          sides:us ? [away,home] : [home,away]}
+}
+const sequence = n => Array.from({length:n},(_,i) => fixture(n-i,i%2))
+const metric = (view,id) => A.compare(view,A.metrics.find(m=>m.id===id))
+const ids = rows => rows.map(r=>r.id)
+
+for (const count of [0,1,5,10,11]) {
+  test(`Bounded windows with ${count} available games`, () => {
+    const games=sequence(count)
+    for (const limit of [5,10]) {
+      const view=A.scope(games,{limit})
+      assert.deepEqual(view.recent,games.slice(0,limit))
+      assert.deepEqual(view.prior,games.slice(1,limit+1))
+      if(count<2)assert.equal(view.prior.length,0)
+      if(count===1)assert.equal(metric(view,'shots').average,null)
+    }
+  })
+}
+
+test('Past away game stays pinned and the player window uses the same competition', () => {
+  const games=sequence(15)
+  games[5].competition='Cup'
+  const filter={league:'League',venue:'1',limit:5}
+  const view=A.scope(games,filter,A.key(games[3]))
+  assert.deepEqual(ids(view.prior),[8,6,4,2])
+  assert.deepEqual(ids(view.recent),[12,8,6,4,2])
+  assert.equal(A.team(view.fixture).id,1)
+  assert.equal(metric(view,'against').current.value,4)
+  assert.equal(metric(view,'targetAgainst').current.value,2)
+  assert.equal(metric(view,'conceded').average,2)
+  for(const g of games)g.lineup=[{uid:1,name:'Blue',played:true,started:true,goals:g.id,assists:0}]
+  const p=A.players(null,null,view)[0]
+  assert.equal(p.goals,32)
+  assert.equal(p.starts,5)
+  assert.deepEqual(ids(p.entries.map(e=>e.g)),[12,8,6,4,2])
+  const refreshed=[fixture(16,1),...games]
+  assert.equal(A.scope(refreshed,filter,view.pinned).fixture.id,12)
+  assert.equal(A.scope(refreshed,filter).fixture.id,16)
+  assert.equal(A.scope(refreshed,{venue:'0'},view.pinned).pinned,null)
+  assert.deepEqual(A.scope(games,{league:'Cup',venue:'0'}).recent,[])
+})
+
+test('Ambiguous same-day opponents and future games are never counted as previous', () => {
+  const games=sequence(6)
+  games[1].date=games[2].date
+  games[4].id=games[2].id
+  const view=A.scope(games,{},A.key(games[2]))
+  assert.deepEqual(view.sameDay,[games[1]])
+  assert.deepEqual(view.history,games.slice(2))
+  assert.deepEqual(view.prior,games.slice(3))
+  assert.notEqual(A.key(games[4]),view.pinned)
+  const missing=A.scope(games.slice(3),{},view.pinned)
+  assert.equal(missing.pinned,null)
+  assert.equal(missing.fixture,games[3])
+})
+
+test('Ratio compares totals, excludes missing pairs and computes the delta before rounding', () => {
+  const games=sequence(4)
+  Object.assign(A.team(games[0]),{completed:2,passes:3})
+  Object.assign(A.team(games[1]),{completed:1,passes:2})
+  Object.assign(A.team(games[3]),{completed:0,passes:0})
+  const r=metric(A.scope(games),'passRate')
+  assert.equal(r.count,2)
+  assert.equal(r.average.toFixed(1),'83.3')
+  assert.equal(r.change.toFixed(1),'-16.7')
+  assert.match(r.samples[2].reason,/0회/)
+  A.team(games[0]).passes=0
+  assert.equal(metric(A.scope(games),'passRate').change,null)
+})
+
+test('Zero shots count but do not contribute to rates. Missing attempts are not backfilled', () => {
+  const games=sequence(9)
+  Object.assign(A.team(games[1]),{shots:0,on_target:0})
+  A.team(games[2]).on_target=null
+  A.team(games[6]).shots=100
+  const view=A.scope(games,{limit:5})
+  assert.equal(metric(view,'shots').average,6.4)
+  assert.equal(metric(view,'target').count,4)
+  assert.equal(metric(view,'accuracy').count,3)
+  assert.equal(metric(view,'accuracy').average,37.5)
+  assert.equal(metric(view,'conversion').count,4)
+  A.team(games[0]).shots=0
+  assert.equal(metric(view,'accuracy').current.value,null)
+  assert.equal(metric(view,'conversion').change,null)
+})
+
+test('Same name with distinct UIDs, unused substitutes and missing appearances stay separate', () => {
+  const games=sequence(8)
+  const player=(uid,played,started)=>({uid,name:'Test Player',played,started,goals:1,assists:0})
+  games[0].lineup=[player(1,true,true),player(2,false,false)]
+  games[1].lineup=[player(1,true,false),player(3,false,false)]
+  games[6].lineup=[player(4,true,true)]
+  const squad={players:[{'이름':'Test Player'},{'이름':'Other'}]}
+  const save={players:[{name:'Test Player',uid:1,ca:100},{name:'Other',uid:5,ca:120}]}
+  const players=A.players(squad,save,A.scope(games,{limit:5}))
+  const find=uid=>players.find(p=>p.uid===uid)
+  assert.deepEqual([find(1).starts,find(1).subs,find(1).goals],[1,1,2])
+  assert.equal(find(1).ca,100)
+  assert.equal(find(2).ca,undefined)
+  assert.equal(find(2).starts,0)
+  assert.equal(find(2).goals,0)
+  assert.equal(find(3).named,1)
+  assert.equal(find(4).named,0)
+  assert.equal(find(5).goals,null)
+  save.players.push({name:'Test Player',uid:2,ca:110})
+  const ambiguous=A.players(squad,save,A.scope(games))
+  assert.ok(ambiguous.filter(p=>p.name==='Test Player').every(p=>p.ca==null))
+})
