@@ -1,0 +1,15 @@
+# Keep saves, exports, reports and local build output out of Git by default.
+/*
+!/.gitignore
+!/Cargo.toml
+!/Cargo.lock
+!/README.md
+!/build.ps1
+!/src/
+/src/*
+!/src/*.rs
+!/web/
+/web/*
+!/web/index.html
+!/web/style.css
+!/web/app.js

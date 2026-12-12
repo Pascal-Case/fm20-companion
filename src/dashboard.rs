@@ -1,0 +1,225 @@
+//! The UI is embedded and receives typed JSON. No TCP server, remote page,
+//! shell commands or WebView host objects are exposed.
+use crate::{Update, sources::Sources};
+use anyhow::{Result, ensure};
+use std::{
+    path::Path,
+    sync::mpsc::{self, Receiver},
+};
+use webview2_com::{
+    CreateCoreWebView2ControllerCompletedHandler, CreateCoreWebView2EnvironmentCompletedHandler,
+    Microsoft::Web::WebView2::Win32::*, NavigationCompletedEventHandler,
+};
+use windows::{
+    Win32::{
+        Foundation::*,
+        System::{Com::*, LibraryLoader::GetModuleHandleW},
+        UI::{HiDpi::*, WindowsAndMessaging::*},
+    },
+    core::{HSTRING, PCWSTR, w},
+};
+
+fn document() -> String {
+    include_str!("../web/index.html")
+        .replace("/*STYLE*/", include_str!("../web/style.css"))
+        .replace("/*APP*/", include_str!("../web/app.js"))
+}
+
+// Export never copies raw OCR lines, internal candidates or personal file paths.
+pub fn export(dir: &Path) -> Result<()> {
+    let s = Sources::open(dir);
+    ensure!(s.squad.is_some(), "내보낼 명단이 없습니다");
+    let mut data = serde_json::json!({"static":true, "squad":s.squad, "save":s.snapshot});
+    if let Some(o) = data["save"].as_object_mut() {
+        o.remove("source");
+        if let Some(rows) = o.get_mut("players").and_then(|v| v.as_array_mut()) {
+            for p in rows.iter_mut().filter_map(|v| v.as_object_mut()) {
+                p.remove("condition_candidate");
+                p.remove("sharpness_candidate");
+            }
+        }
+    }
+    let raw = serde_json::to_string(&data)?
+        .replace('<', "\\u003c")
+        .replace('>', "\\u003e")
+        .replace('&', "\\u0026");
+    let html = document().replace("/*REPORT*/", &format!("receive({raw})"));
+    let tmp = dir.join(format!("export-{}.tmp", std::process::id()));
+    std::fs::write(&tmp, html)?;
+    std::fs::rename(tmp, dir.join("analysis.html"))?;
+    Ok(())
+}
+
+unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    unsafe {
+        if msg == WM_CLOSE {
+            PostQuitMessage(0);
+            return LRESULT(0);
+        }
+        if msg == WM_GETMINMAXINFO && l.0 != 0 {
+            let info = &mut *(l.0 as *mut MINMAXINFO);
+            info.ptMinTrackSize = POINT { x: 760, y: 540 };
+            return LRESULT(0);
+        }
+        DefWindowProcW(hwnd, msg, w, l)
+    }
+}
+struct Apartment;
+impl Drop for Apartment {
+    fn drop(&mut self) {
+        unsafe { CoUninitialize() }
+    }
+}
+struct Window(HWND);
+impl Drop for Window {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = DestroyWindow(self.0);
+        }
+    }
+}
+
+fn create_controller(parent: HWND, dir: &Path) -> Result<ICoreWebView2Controller> {
+    let profile = HSTRING::from(dir.join("WebView2").as_os_str());
+    let (tx, rx) = mpsc::channel();
+    CreateCoreWebView2EnvironmentCompletedHandler::wait_for_async_operation(
+        Box::new(move |handler| unsafe {
+            CreateCoreWebView2EnvironmentWithOptions(PCWSTR::null(), &profile, None, &handler)
+                .map_err(Into::into)
+        }),
+        Box::new(move |hr, env| {
+            hr?;
+            let _ = tx.send(env);
+            Ok(())
+        }),
+    )?;
+    let env = rx
+        .recv()?
+        .ok_or_else(|| anyhow::anyhow!("WebView2 실행 환경 없음"))?;
+    let (tx, rx) = mpsc::channel();
+    CreateCoreWebView2ControllerCompletedHandler::wait_for_async_operation(
+        Box::new(move |handler| unsafe {
+            env.CreateCoreWebView2Controller(parent, &handler)
+                .map_err(Into::into)
+        }),
+        Box::new(move |hr, c| {
+            hr?;
+            let _ = tx.send(c);
+            Ok(())
+        }),
+    )?;
+    rx.recv()?
+        .ok_or_else(|| anyhow::anyhow!("WebView2 창을 만들 수 없습니다"))
+}
+fn send(web: &ICoreWebView2, data: &impl serde::Serialize) -> Result<()> {
+    let json = serde_json::to_string(data)?;
+    unsafe { web.PostWebMessageAsJson(&HSTRING::from(json))? }
+    Ok(())
+}
+
+pub fn show(rx: &Receiver<Update>, dir: &Path) -> Result<()> {
+    unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+        let _com = Apartment;
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let instance = HINSTANCE(GetModuleHandleW(None)?.0);
+        let class = w!("FM20Analysis");
+        let wclass = WNDCLASSW {
+            lpszClassName: class,
+            hInstance: instance,
+            lpfnWndProc: Some(window_proc),
+            hCursor: LoadCursorW(None, IDC_ARROW)?,
+            ..Default::default()
+        };
+        ensure!(RegisterClassW(&wclass) != 0, "분석 창 등록 실패");
+        let hwnd = CreateWindowExW(
+            Default::default(),
+            class,
+            w!("FM20 Companion  ·  경기 분석과 선수단"),
+            WS_OVERLAPPEDWINDOW,
+            CW_USEDEFAULT,
+            CW_USEDEFAULT,
+            (GetSystemMetrics(SM_CXSCREEN) - 60).clamp(760, 1410),
+            (GetSystemMetrics(SM_CYSCREEN) - 96).clamp(540, 925),
+            None,
+            None,
+            Some(instance),
+            None,
+        )?;
+        let _window = Window(hwnd);
+        let controller = create_controller(hwnd, dir)?;
+        let web = controller.CoreWebView2()?;
+        let settings = web.Settings()?;
+        settings.SetAreDevToolsEnabled(false)?;
+        settings.SetAreDefaultContextMenusEnabled(false)?;
+        settings.SetAreHostObjectsAllowed(false)?;
+        settings.SetIsStatusBarEnabled(false)?;
+        settings.SetIsWebMessageEnabled(true)?;
+        // Keep the FM window untouched. Mirror our own page's title in the taskbar.
+        let title_changed =
+            webview2_com::DocumentTitleChangedEventHandler::create(Box::new(move |sender, _| {
+                if let Some(source) = sender {
+                    let mut p = windows::core::PWSTR::null();
+                    source.DocumentTitle(&mut p)?;
+                    let title = webview2_com::take_pwstr(p);
+                    if title.starts_with("FM20 Companion") {
+                        let _ = SetWindowTextW(hwnd, &HSTRING::from(title));
+                    }
+                }
+                Ok(())
+            }));
+        let mut title_token = 0;
+        web.add_DocumentTitleChanged(&title_changed, &mut title_token)?;
+        let (tx, ready) = mpsc::channel();
+        let loaded = NavigationCompletedEventHandler::create(Box::new(move |_, args| {
+            let mut ok = windows::core::BOOL::default();
+            if let Some(v) = args {
+                let _ = v.IsSuccess(&mut ok);
+            }
+            let _ = tx.send(ok.as_bool());
+            Ok(())
+        }));
+        let mut token = 0;
+        web.add_NavigationCompleted(&loaded, &mut token)?;
+        let mut bounds = RECT::default();
+        GetClientRect(hwnd, &mut bounds)?;
+        controller.SetBounds(bounds)?;
+        controller.SetIsVisible(true)?;
+        web.NavigateToString(&HSTRING::from(document()))?;
+        ensure!(webview2_com::wait_with_pump(ready)?, "분석 화면 로드 실패");
+        web.remove_NavigationCompleted(token)?;
+        let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+        SetTimer(Some(hwnd), 1, 140, None);
+        let mut visible = true;
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
+            if msg.message == WM_TIMER && msg.hwnd == hwnd {
+                let show = !IsIconic(hwnd).as_bool();
+                if show != visible {
+                    controller.SetIsVisible(show)?;
+                    visible = show;
+                }
+                let mut rect = RECT::default();
+                GetClientRect(hwnd, &mut rect)?;
+                if visible && (bounds.right != rect.right || bounds.bottom != rect.bottom) {
+                    controller.SetBounds(rect)?;
+                    bounds = rect;
+                }
+                while let Ok(update) = rx.try_recv() {
+                    if let Some((squad, save)) = update.table {
+                        send(&web, &serde_json::json!({"squad":squad,"save":save}))?;
+                    }
+                    if let Some(trends) = update.trends {
+                        send(&web, &serde_json::json!({"trends":trends}))?;
+                    }
+                    send(&web, &update.reading)?;
+                }
+            }
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+        let _ = web.remove_DocumentTitleChanged(title_token);
+        let _ = controller.Close();
+    }
+    Ok(())
+}
