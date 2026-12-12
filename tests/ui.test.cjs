@@ -1,0 +1,200 @@
+'use strict'
+
+// Run separately from the dependency-free analysis tests. No game files needed.
+const {test}=require('node:test')
+const assert=require('node:assert/strict')
+const {readFileSync}=require('node:fs')
+const {join}=require('node:path')
+const {chromium}=require('playwright')
+const read=name=>readFileSync(join(__dirname,'..','web',name),'utf8')
+const page=read('index.html').replace('/*STYLE*/',read('style.css'))
+  .replace('/*ANALYSIS*/',read('analysis.js')).replace('/*APP*/',read('app.js'))
+
+function snapshot(n){
+  const players=['가나다','Player B','Player C'].map((name,i)=>({name,uid:i+1,ca:100+i,pa:125,team_id:1}))
+  const lineup=[...players,{uid:4,name:'Former player'}].map(({uid,name},i)=>({
+    uid,name,played:i!==1,started:i===0,goals:0,assists:0,shots:2,on_target:1,passes:7,completed:6,condition:90
+  }))
+  const matches=Array.from({length:n},(_,i)=>{
+    const us=i%2
+    const date=new Date(Date.UTC(2024,10,1-i)).toISOString().slice(0,10)
+    const sides=[0,1].map(j=>({name:us===j?'Local':'Visitors',id:us===j?1:2,
+      score:j?1:i%3,shots:10,on_target:3,passes:20,completed:18}))
+    return {date,us,id:i,competition:'League',goals:[{side:1,scorer:'Player B',minute:12}],tactics:[],lineup,sides}
+  })
+  return {squad:{players:players.map(p=>({'이름':p.name,'나이':'19'}))},
+    save:{players,history:{matches,team_id:1}}}
+}
+
+test('Dashboard keyboard, snapshot and layout regressions',async t=>{
+  const browser=await chromium.launch({executablePath:process.env.QA_BROWSER||undefined})
+  t.after(()=>browser.close())
+  const p=await browser.newPage({viewport:{width:760,height:540},offline:true,reducedMotion:'reduce'})
+  const issues=[]
+  p.on('pageerror',e=>issues.push(e.message))
+  p.on('request',r=>issues.push(r.url()))
+  p.setDefaultTimeout(4000)
+  await p.setContent(page)
+  const load=data=>p.evaluate(v=>receive(v),data)
+  const el=s=>p.locator(s)
+  const click=s=>el(s).first().click()
+  const press=k=>p.keyboard.press(k)
+  const active=s=>p.evaluate(sel=>document.activeElement.matches(sel),s)
+  const key=()=>el('.game[aria-pressed=true]').getAttribute('data-match')
+
+  await t.test('Tab skips the full list and every score is home first',async()=>{
+    for(const n of [67,200]){
+      await load(snapshot(n))
+      await el('#limit').focus()
+      await press('Tab')
+      assert.ok(await active('.game'))
+      await press('Tab')
+      assert.ok(await active('[data-detail=numbers]'))
+    }
+    const above=await el('.metric summary').evaluateAll(rows=>rows.filter(row=>
+      row.getBoundingClientRect().bottom<=document.getElementById('detail').getBoundingClientRect().bottom).length)
+    assert.ok(above>=4)
+    assert.equal(await el('#compact').getAttribute('aria-pressed'),'true')
+    assert.ok(await el('#scorers').isHidden())
+    await click('#toggleGoals')
+    assert.ok(await el('#scorers').isVisible())
+    await click('#toggleGoals')
+    await click('#compact')
+    assert.ok(await el('#scorers').isVisible())
+    await click('#compact')
+    assert.match(await el('.metric summary').first().getAttribute('aria-label'),/이번 .*직전 평균 .*차이 .*유효 .*전체/)
+    await click('[data-detail=form]')
+    for(let i=0;i<6;i++){
+      await el('.game').nth(i).click()
+      for(const selector of ['.game[aria-pressed=true]','.final','.recent:first-of-type']){
+        const score=el(selector+' .result').first()
+        assert.equal(await score.innerText(),`${i%3} – 1`)
+        assert.equal(await score.locator('b').innerText(),String(i%2?1:i%3))
+      }
+    }
+  })
+
+  await t.test('Nested sample visits restore the original control and handle missing games',async()=>{
+    await click('[data-detail=numbers]')
+    await el('#league').selectOption('League')
+    await el('#venue').selectOption('1')
+    await el('#limit').selectOption('5')
+    const positions=[]
+    for(const id of ['shots','against']){
+      const sel=`[data-metric="${id}"]`
+      await click(sel+' summary')
+      const link=el(sel+' .sample button').last()
+      await link.focus()
+      positions.push([await key(),await link.getAttribute('data-match'),await el('#detail').evaluate(e=>e.scrollTop)])
+      await press('Enter')
+    }
+    for(const [game,target,top] of positions.reverse()){
+      await click('#backCompare')
+      assert.equal(await key(),game)
+      assert.ok(await active(`details[open] .sample button[data-match="${target}"]`))
+      assert.equal(await el('#detail').evaluate(e=>e.scrollTop),top)
+      assert.deepEqual(await el('.tools select').evaluateAll(xs=>xs.map(e=>e.value)),['League','1','5'])
+    }
+    await press('Enter')
+    const data=snapshot(200)
+    data.save.history.matches.splice(5,1)
+    await load(data)
+    await click('#backCompare')
+    assert.match(await el('#warning').innerText(),/비교하던 경기/)
+  })
+
+  await t.test('Korean text, caret and selection survive new data and IME composition',async()=>{
+    await click('[data-page=players]')
+    await el('#group').selectOption('prospect')
+    await click('[data-sort=name]')
+    await el('#query').fill('가나')
+    assert.ok(await p.evaluate(()=>{
+      const q=document.getElementById('query')
+      q.setSelectionRange(0,1,'backward')
+      for(let i=1;i<=10;i++){
+        receive({squad,save:{...save,imported_unix_ms:i}})
+        if(document.activeElement!==q||q.selectionStart!==0||q.selectionEnd!==1||q.selectionDirection!=='backward')return false
+      }
+      q.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}))
+      receive({squad,save:{...save,imported_unix_ms:11}})
+      if(save.imported_unix_ms!==10)return false
+      q.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true}))
+      return save.imported_unix_ms===11 && q.value==='가나' && document.activeElement===q
+    }))
+  })
+
+  await t.test('Match profiles and return do not replace the roster search or sort',async()=>{
+    await click('[data-page=match]')
+    await click('[data-detail=lineup]')
+    for(let i=0;i<10;i++){
+      const uid=i%4+1, button=`[data-player="uid-${uid}"]`
+      await el(button).focus()
+      await press('Enter')
+      assert.ok(await active('#profileName'))
+      assert.equal(await el('.appearance .line b').first().innerText(),uid===1?'선발':uid===2?'미출전':'교체')
+      assert.ok(await el('.appearance .line').first().evaluate(e=>e.getBoundingClientRect().bottom<=innerHeight))
+      assert.equal(await el('.ability').count(),uid===4?0:1)
+      await press('Tab')
+      assert.ok(await active('#backMatch'))
+      await press('Enter')
+      assert.ok(await active(button))
+    }
+    await click('[data-page=players]')
+    assert.equal(await el('#query').inputValue(),'가나')
+    assert.equal(await el('#group').inputValue(),'prospect')
+    assert.equal(await el('[aria-sort=ascending] button').getAttribute('data-sort'),'name')
+    await el('#query').fill('')
+  })
+
+  await t.test('All ten sort controls remain exposed in both tab directions',async()=>{
+    for(const width of [320,390,760]){
+      await p.setViewportSize({width,height:844})
+      await el('#table').evaluate(e=>e.scrollLeft=0)
+      await el('[data-sort=name]').focus()
+      for(let i=0;i<10;i++){
+        const visible=await el('[data-sort]').nth(i).evaluate(e=>{
+          const r=e.getBoundingClientRect()
+          return e===document.activeElement && [r.left+1,r.right-1].every(x=>
+            e.contains(document.elementFromPoint(x,r.top+r.height/2)))
+        })
+        assert.ok(visible,`sort ${i} obscured at ${width}`)
+        if(i===9)break
+        await press('Tab')
+      }
+      for(let i=8;i>=0;i--){
+        await press('Shift+Tab')
+        assert.ok(await el('[data-sort]').nth(i).evaluate(e=>{
+          const r=e.getBoundingClientRect()
+          return e===document.activeElement && e.contains(document.elementFromPoint(r.left+1,r.top+8))
+        }),`reverse sort ${i} obscured at ${width}`)
+      }
+    }
+  })
+
+  await t.test('10 source updates preserve heading and scroll, old boards stay labelled',async()=>{
+    await p.setViewportSize({width:760,height:540})
+    await click('#connection')
+    const heading=await el('.source h1').elementHandle()
+    const pos=await el('.source').evaluate(e=>{e.scrollTop=120;return e.scrollTop})
+    const state={state:'collecting',expires_unix_ms:Date.now()+60000,screen:{},
+      observed:{score:[2,0],home:'Local',away:'Visitors',last_seen_unix_ms:1}}
+    for(let i=1;i<=10;i++)await load({...state,last_success_unix_ms:i*1000})
+    assert.ok(await heading.evaluate(h=>h.isConnected))
+    assert.equal(await el('.source').evaluate(e=>e.scrollTop),pos)
+    await click('[data-page=live]')
+    assert.match(await el('#connectionLabel').innerText(),/전광판 대기/)
+    assert.equal(await el('#liveScore').innerText(),'2 – 0')
+    const board=await el('.board').elementHandle()
+    await load({...state,screen:{board:{}},observed:{...state.observed,
+      shots:{values:[5,0],observed_unix_ms:10},score:[3,0],score_changes:[{clock:'30',score:[3,0]}]}})
+    assert.ok(await board.evaluate(e=>e.isConnected))
+    assert.equal(await el('#liveScore').innerText(),'3 – 0')
+    assert.equal(await el('#changes .line b').innerText(),'3 – 0')
+    assert.deepEqual(await el('#shots strong').allInnerTexts(),['5','0'])
+    assert.deepEqual(await el('#possession strong').allInnerTexts(),['—','—'])
+    assert.match(await el('#connectionLabel').innerText(),/전광판 감지/)
+    await load({...state,expires_unix_ms:1})
+    assert.match(await el('#connectionLabel').innerText(),/갱신 지연/)
+  })
+  assert.deepEqual(issues,[])
+})

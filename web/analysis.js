@@ -24,16 +24,40 @@ const MatchAnalysis = (() => {
   }
 
   const metrics = [
-    {id:'shots', label:'슈팅', field:'shots'},
-    {id:'against', label:'허용 슈팅', field:'shots', against:true},
-    {id:'target', label:'유효 슈팅', field:'on_target'},
-    {id:'targetAgainst', label:'허용 유효 슈팅', field:'on_target', against:true},
-    {id:'passRate', label:'패스 성공률', field:'completed', denominator:'passes'},
-    {id:'accuracy', label:'유효 슈팅률', field:'on_target', denominator:'shots'},
-    {id:'goals', label:'득점', field:'score'},
-    {id:'conceded', label:'실점', field:'score', against:true},
-    {id:'conversion', label:'득점 / 슈팅', field:'score', denominator:'shots'}
+    {id:'shots', label:'슈팅', field:'shots', group:'공격'},
+    {id:'target', label:'유효 슈팅', field:'on_target', group:'공격'},
+    {id:'goals', label:'득점', field:'score', group:'공격', unit:'골'},
+    {id:'against', label:'허용 슈팅', field:'shots', against:true, group:'수비'},
+    {id:'targetAgainst', label:'허용 유효 슈팅', field:'on_target', against:true, group:'수비'},
+    {id:'conceded', label:'실점', field:'score', against:true, group:'수비', unit:'골'},
+    {id:'passRate', label:'패스 성공률', field:'completed', denominator:'passes', group:'효율'},
+    {id:'accuracy', label:'유효 슈팅률', field:'on_target', denominator:'shots', group:'효율'},
+    {id:'conversion', label:'득점 / 슈팅', field:'score', denominator:'shots', group:'효율'}
   ]
+
+  function scoreline(f) {
+    const [home,away] = f.sides.map(s => s.score)
+    const difference = team(f).score - opponent(f).score
+    return {home,away,verdict:difference > 0 ? '승' : difference < 0 ? '패' : '무'}
+  }
+
+  function connection(reading, offline, now = Date.now()) {
+    const r = reading
+    const state = offline ? 'offline' : r?.state
+    const collecting = state === 'collecting'
+    const stale = collecting && now >= r.expires_unix_ms
+    const online = collecting && !stale
+    const visible = online && !!r.screen?.board
+    const label = online ? 'FM 연결됨' : stale ? '갱신 지연' : ({
+      paused:'FM 최소화', waiting:'FM 실행 대기', error:'화면 확인 필요',
+      stopped:'수집 종료', snapshot:'한 번 읽기 완료', offline:'저장본 보기'
+    })[state] || '연결 준비 중'
+    const board = offline ? '오프라인' : !online ? '읽기 중지' : !visible ? '전광판 대기'
+      : ['replay','unconfirmed','penalties'].includes(r.screen.kind) ? '기록 보류' : '전광판 감지'
+    return {label,board,online,stale}
+  }
+
+  const fold = s => s.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().replace(/\s/g,'')
 
   function sample(fixture, metric) {
     const side = metric.against ? opponent(fixture) : team(fixture)
@@ -100,18 +124,20 @@ const MatchAnalysis = (() => {
       }
     }
     for (const p of roster) {
+      p.search = fold(p.name)
       const named = p.entries.filter(({g}) => inRange.has(g))
       const played = named.filter(({a}) => a.played)
       p.named = named.length
       p.starts = p.named ? played.filter(({a}) => a.started).length : null
       p.subs = p.named ? played.length - p.starts : null
+      p.appearances = p.named ? played.length : null
       p.goals = p.named ? total(played, ({a}) => a.goals) : null
       p.assists = p.named ? total(played, ({a}) => a.assists) : null
     }
     return roster
   }
 
-  return {team, opponent, key, playerKey, scope, metrics, compare, players}
+  return {team, opponent, key, playerKey, scope, metrics, compare, players, scoreline, connection, fold}
 })()
 
 if (typeof module !== 'undefined') module.exports = MatchAnalysis

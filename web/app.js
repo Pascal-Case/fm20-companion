@@ -11,7 +11,12 @@ const sum = (arr,f) => arr.reduce((s,x)=>s+f(x),0)
 const fmtDate = d => esc(d).replaceAll('-','.')
 
 const versus = f => f.us ? '원정' : '홈'
-const verdict = f => team(f).score>opponent(f).score?'승':team(f).score===opponent(f).score?'무':'패'
+const verdict = f => A.scoreline(f).verdict
+const score = f => {
+  const {home,away}=A.scoreline(f)
+  const side=(n,i)=>i===f.us?`<b>${n}</b>`:`<span>${n}</span>`
+  return `<span class="result" role="img" aria-label="홈 ${home} 대 원정 ${away}, 내 팀 ${versus(f)}">${side(home,0)} – ${side(away,1)}</span>`
+ }
 const outcome = f => `<span class="verdict" data-v="${verdict(f)}">${verdict(f)}</span>`
 const empty = s => `<div class="empty">${esc(s)}</div>`
 const searchIcon = '<svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="8" cy="8" r="6"/><path d="m12.6 12.6 5 5"/></svg>'
@@ -23,12 +28,49 @@ const iconShirt = side => `<svg class="kit c${side}" role="presentation" viewBox
  <path fill="white" d="M41 24h6v4l-3 3-3-3Z"/>
 </svg>`
 
+const pitch='<div class="pitch"><svg preserveAspectRatio="xMidYMid slice" viewBox="0 0 920 300" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M460 -5v310M-1 22H132v256H0M921 22H788v256h133M0 72h54v156H0M920 72h-54v156h54M132 98a65 65 0 0 1 0 104M788 98a65 65 0 0 0 0 104"/><circle cx="460" cy="150" r="88"/><circle cx="460" cy="150" r="3" fill="currentColor"/></svg></div>'
+
 const A=MatchAnalysis
 const {team,opponent}=A
 const filters={league:'',venue:'',limit:10}
 let squad=null, save=null, games=[], roster=[], statusData=null, trends={}, offline=false
 let page='match', detail='numbers', focusPlayer='', query='', group='', order='ca', ascending=false
-let view=A.scope([],filters), notice='', previousMatch=null
+let view=A.scope([],filters), notice='', previousMatch=null, showGoals=false
+let rosterContext=null, selectedRow=null, composing=false, deferred=null
+const trail=[]
+const compactWindow=matchMedia('(max-height:760px), (max-width:1000px)')
+const narrow=matchMedia('(max-width:680px)')
+function density(enabled){
+ document.documentElement.classList.toggle('compact',enabled)
+ $('compact').setAttribute('aria-pressed',String(enabled))
+}
+density(compactWindow.matches)
+compactWindow.addEventListener('change',e=>density(e.matches))
+const write=(node,value)=>{
+ const text=String(value??'—')
+ if(node.textContent!==text)node.textContent=text
+}
+function focusControl(node){
+ if(!node)return
+ node.focus({preventScroll:true})
+ const rect=node.getBoundingClientRect()
+ const parent=node.closest('#detail,#player,#table')?.getBoundingClientRect()
+ if(rect.top<(parent?.top??0) || rect.bottom>(parent?.bottom??innerHeight) || rect.top<0 || rect.bottom>innerHeight){
+  node.scrollIntoView({block:'nearest',inline:'nearest'})
+ }
+}
+function currentControl(){
+ const e=document.activeElement
+ if(!$('page').contains(e))return null
+ if(e.id)return '#'+e.id
+ if(e.matches('summary'))return `[data-metric="${e.parentElement.dataset.metric}"] summary`
+ const item=e.closest('[data-metric]')
+ const prefix=item?`[data-metric="${item.dataset.metric}"] `:e.matches('.game')?'#gameList ':''
+ for(const k of ['detail','match','select','sort','player','jump']){
+  if(e.dataset[k])return `${prefix}button[data-${k}="${CSS.escape(e.dataset[k])}"]`
+ }
+ return null
+}
 const position=a=>!a?'명단 미확인':a.started?'선발':a.played?'교체':'미출전'
 const selectorLabel=()=>`${filters.league||'모든 대회'} · ${filters.venue===''?'홈·원정':filters.venue==='0'?'홈':'원정'}`
 const arrow='<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m6 3 5 5-5 5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>'
@@ -46,10 +88,11 @@ function setScope(pinned, receiving=false) {
 }
 
 function rememberMatch(){
- if(!$('gameList'))return
- const list=$('gameList'), panel=$('detail')
+ const list=$('gameList'),panel=$('detail')
+ if(!list)return
  previousMatch={
   key:view.fixture && A.key(view.fixture), first:view.list[0] && A.key(view.list[0]),
+  pinned:view.pinned,filters:{...filters},detail,control:currentControl(),
   top:list.scrollTop,left:list.scrollLeft,detailTop:panel.scrollTop,windowTop:window.scrollY,
   statsLeft:panel.querySelector('.scroll')?.scrollLeft||0,
   expanded:[...panel.querySelectorAll('details[open]')].map(d=>d.dataset.metric)
@@ -59,34 +102,47 @@ function rememberMatch(){
 function receive(v){
  if(v.static)offline=true
  if('squad' in v){
+  // Keep the original input and composition session alive across WebView messages.
+  if(composing){deferred=v;return}
+  const active=currentControl()
   rememberMatch()
   squad=v.squad; save=v.save; games=save?.history?.matches||[]; trends=v.trends||{}
-  document.title=`FM20 Companion · ${save?.history?games.length+'경기':'경기 분석 대기'} · ${squad?.players?.length??0}명`
+  const title=`FM20 Companion · ${save?.history?games.length+'경기':'경기 분석 대기'} · ${squad?.players?.length??0}명`
+  if(document.title!==title)document.title=title
   if(filters.league && !games.some(f=>f.competition===filters.league))filters.league=''
-  setScope(view.pinned,true)
-  render()
+  const selected=rosterContext?.matchKey||view.pinned
+  setScope(selected,true)
+  if(rosterContext && !view.pinned)restoreRoster()
+  if(page==='players'){
+   const offset=[$('table').scrollTop,$('table').scrollLeft,$('player').scrollTop]
+   updateHint()
+   playerTable()
+   if(active?.includes('data-jump') && $('olderGames'))$('olderGames').open=true
+   $('table').scrollTop=offset[0];$('table').scrollLeft=offset[1];$('player').scrollTop=offset[2]
+  }else if(page==='match')render()
+  if(active && active!=='#query')focusControl(document.querySelector(active)||$('profileName')||$('query')||$('latest'))
  }else if(v.trends){
+  if(deferred)deferred.trends=v.trends
   trends=v.trends
-  if(page==='players')infoPlayer()
- }else{
-  statusData=v
-  if(page==='live'||page==='source')render()
- }
+  if(page==='players')updateTrend()
+ }else statusData=v
  status()
 }
 
 function status(){
- const r=statusData,s=r?.sources
- const alive=r?.state==='collecting'&&Date.now()<r.expires_unix_ms
- const stale=r?.state==='collecting'&&!alive
- $('connection').classList.toggle('online',!!alive)
- $('status').textContent=offline?'저장본 보기':alive?'FM 연결됨':stale?'갱신 중단':({waiting:'FM 실행 대기',paused:'최소화',error:'화면 확인 필요',stopped:'수집 종료'})[r?.state]||'연결 준비 중'
- $('source').textContent=`${s?.save_status||'저장 기준'}   ${ts(save?.file_modified_unix_ms)}   ·   ${save?.players?.length??0}명 연결   ·   ${save?.history?games.length+'경기':'경기 분석 대기'}`
- $('timing').textContent=offline?'오프라인 분석':`화면 확인   ${ts(r?.last_success_unix_ms)}`
- const warnings=[notice,s?.html_warning,r?.history_error,save?.history?.warning, stale?'화면 갱신이 끊겼습니다. 마지막 관측값을 표시합니다.':'',s?.save_status?.includes('보류')?s.save_status:null].filter(Boolean)
- $('warning').hidden=!warnings.length
- $('warning').textContent=warnings.join('   ·   ')
+ const r=statusData,s=r?.sources,c=A.connection(r,offline)
+ $('connection').classList.toggle('online',c.online)
+ write($('status'),c.label)
+ write($('source'),`${s?.save_status||'저장 기준'}   ${ts(save?.file_modified_unix_ms)}   ·   ${save?.players?.length??0}명 연결   ·   ${save?.history?games.length+'경기':'경기 분석 대기'}`)
+ write($('timing'),offline?'오프라인 분석':`${c.board}   ·   화면 확인 ${ts(r?.last_success_unix_ms)}`)
+ const warnings=[notice,s?.html_warning,r?.history_error,save?.history?.warning, c.stale?'화면 갱신이 지연되고 있습니다. 마지막 관측값을 표시합니다.':'',s?.save_status?.includes('보류')?s.save_status:null].filter(Boolean)
+ const hideWarning=warnings.length===0
+ if($('warning').hidden!==hideWarning)$('warning').hidden=hideWarning
+ write($('warning'),warnings.join('   ·   '))
+ if(page==='live')updateLive(c)
+ if(page==='source')updateSources(c)
 }
+
 function render(){
  document.querySelectorAll('[data-page]').forEach(b=>b.setAttribute('aria-current',b.dataset.page===page?'page':'false'))
  $('page').className=page
@@ -96,21 +152,37 @@ function render(){
  if(page==='source')sources()
 }
 
+function updateSelection(){
+ for(const button of $('gameList').querySelectorAll('.game')){
+  const current=button.dataset.match===A.key(view.fixture)
+  button.tabIndex=current?0:-1
+  button.setAttribute('aria-pressed',String(current))
+ }
+ const b=$('latest')
+ b.setAttribute('aria-pressed',String(!view.pinned))
+ write(b,view.pinned?'선택 경기 고정':'최신 경기 따라가기')
+ b.title=view.pinned?'새 경기 수신 시 최신 경기로 이동':'현재 경기를 고정'
+}
+
 function matches(){
  const list=view.list
  const competitions=[...new Set(games.map(f=>f.competition))]
  const options=(items,value)=>items.map(([id,label])=>`<option value="${esc(id)}" ${id===value?'selected':''}>${esc(label)}</option>`).join('')
  $('page').innerHTML=`<aside class="games"><div class="tools">
+ ${trail.length?`<button id="backCompare">${arrow}비교하던 경기로 돌아가기</button>`:''}
  <div class="list-title"><h1>경기 기록 <span>${save?.history?list.length:'확인 중'}</span></h1>
- <button id="latest" aria-pressed="${!view.pinned}" ${list.length?'':'disabled'} title="새 경기 수신 시 최신 경기로 이동">최신 자동</button></div>
+ <button id="latest" ${list.length?'':'disabled'}></button></div>
+ ${view.fixture?'<button class="skip" id="toStats">경기 상세로 건너뛰기</button>':''}
  <select id="league" aria-label="대회 선택">${options([['','모든 대회'],...competitions.map(c=>[c,c])],filters.league)}</select>
  <div class="scope-tools">
  <select id="venue" aria-label="우리 팀 경기 장소">${options([['','홈·원정'],['0','홈'],['1','원정']],filters.venue)}</select>
- <select id="limit" aria-label="분석 경기 수">${options([[5,'5경기'],[10,'10경기']],filters.limit)}</select></div></div>
- <div class="game-list" id="gameList">${list.map(f=>`<button class="game" data-match="${esc(A.key(f))}" aria-pressed="${view.fixture===f}">
+ <select id="limit" aria-label="분석 경기 수">${options([[5,'5경기'],[10,'10경기']],filters.limit)}</select></div>
+ <div class="guide"><span>결과 · 상대</span><span>홈 – 원정</span></div></div>
+ <div class="game-list" id="gameList" tabindex="-1" aria-label="경기 선택, 방향키로 이동">${list.map(f=>`<button class="game" data-match="${esc(A.key(f))}">
  ${outcome(f)}<span class="opp"><b>${esc(opponent(f).name)}</b><small>${fmtDate(f.date)} · ${versus(f)}</small></span>
- <span class="result" title="우리 팀 득점 – 실점">${team(f).score} <span>–</span> ${opponent(f).score}</span></button>`).join('')||empty(games.length?'조건에 맞는 경기가 없습니다.':'경기 기록 대기 중')}</div></aside>
- <section id="detail"></section>`
+ ${score(f)}</button>`).join('')||empty(games.length?'조건에 맞는 경기가 없습니다.':'경기 기록 대기 중')}</div></aside>
+ <section id="detail" tabindex="-1"></section>`
+ updateSelection()
  matchDetail()
  const old=previousMatch
  if(old && view.fixture && old.key===A.key(view.fixture)){
@@ -118,7 +190,7 @@ function matches(){
   $('detail').scrollTop=old.detailTop
   const stats=$('detail').querySelector('.scroll')
   if(stats)stats.scrollLeft=old.statsLeft
-  if(window.innerWidth<=740)window.scrollTo(0,old.windowTop)
+  if(narrow.matches)window.scrollTo(0,old.windowTop)
   if(old.first===A.key(list[0])){
    $('gameList').scrollTop=old.top
    $('gameList').scrollLeft=old.left
@@ -144,7 +216,7 @@ function matchDetail(){
    : empty(!squad?'선수단 HTML을 기다리고 있습니다. 상단 상태에서 설정을 확인하세요.':save?.history?.warning||'세이브를 분석하면 이곳에 지난 경기와 주요 지표가 표시됩니다.')
   return
  }
- const crest=(x,i)=>`<div class="club">${iconShirt(i)}<h2>${esc(x.name)}</h2><small>${i?'원정':'홈'}${f.us===i?' · 내 팀':''}</small></div>`
+ const crest=(x,i)=>`<div class="club">${iconShirt(i)}<div><h2>${esc(x.name)}</h2><small>${i?'원정':'홈'}${f.us===i?' <b>내 팀</b>':''}</small></div></div>`
  const strikes=[0,1].map(side=>{
   const go=new Map()
   for(const g of f.goals.filter(g=>g.side===side)){
@@ -155,13 +227,15 @@ function matchDetail(){
   return `<div>${[...go].map(([p,t])=>`<span>${ball}${esc(p)} <b>${t.join(', ')}</b></span>`).join('')}</div>`
  })
  $('detail').innerHTML=`<div class="board">
- <div class="pitch"><svg preserveAspectRatio="xMidYMid slice" viewBox="0 0 920 300" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M460 -5v310M-1 22H132v256H0M921 22H788v256h133M0 72h54v156H0M920 72h-54v156h54M132 98a65 65 0 0 1 0 104M788 98a65 65 0 0 0 0 104"/><circle cx="460" cy="150" r="88"/><circle cx="460" cy="150" r="3" fill="currentColor"/></svg></div>
+ ${pitch}
  <div class="fixture">${esc(f.competition)}<span>${fmtDate(f.date)}</span></div>
- <div class="scores">${crest(f.sides[0],0)}<div class="final"><div>${f.sides[0].score}<em>–</em>${f.sides[1].score}</div><small>경기 종료</small></div>${crest(f.sides[1],1)}</div>
- ${f.goals.length?`<div class="scorers">${strikes.join('')}</div>`:''}</div>`
+ <div class="scores">${crest(f.sides[0],0)}<div class="final"><div>${score(f)}</div><small>경기 종료</small></div>${crest(f.sides[1],1)}</div>
+ ${f.goals.length?`<div id="scorers" class="scorers${showGoals?' expanded':''}">${strikes.join('')}</div>`:''}</div>`
  const tabs=[['numbers','주요 지표'],['duel','양 팀 비교'],['lineup','선수 기록'],['form','최근 흐름']]
  $('detail').insertAdjacentHTML('beforeend',`
  <div class="tabs">${tabs.map(([id,label])=>`<button data-detail="${id}" aria-pressed="${detail===id}">${label}</button>`).join('')}
+ ${f.goals.length?`<button id="toggleGoals" aria-expanded="${showGoals}" aria-controls="scorers">득점자</button>`:''}
+ <button class="skip" id="toSelection">선택한 경기로 이동</button>
  <small>${esc(selectorLabel())} · ${filters.limit}경기</small></div>
  ${view.sameDay.length?`<p class="muted">같은 날짜의 다른 ${view.sameDay.length}경기는 순서를 알 수 없어 집계에서 제외했습니다.</p>`:''}
  <div id="sheet"></div>`)
@@ -194,31 +268,37 @@ function sampleRow(x,rate,selected=false){
 }
 function metricRow(metric){
  const {current,samples,count,sum,units,average,change}=A.compare(view,metric)
- const rate=!!metric.denominator
+ const rate=!!metric.denominator,unit=metric.unit||'회'
  const diff=change==null?null:Number(change.toFixed(1))
- const deltaText=diff==null?'—':`${diff>0?'+':''}${diff.toFixed(1)}${rate?'%p':'회'}`
+ const deltaText=diff==null?'—':`${diff>0?'+':''}${diff.toFixed(1)}${rate?'%p':unit}`
  const tone=!diff?'neutral':(metric.against?-diff:diff)>0?'gain':'loss'
  const timeline=[...samples].reverse().concat(current)
  const max=Math.max(1,...timeline.map(x=>x.value??0))
  const bars=timeline.map(x=>`<i class="${x.reason?'missing':''}" style="height:${x.reason||!x.value?2:Math.max(3,Math.round(x.value/max*24))}px"></i>`).join('')
- const note=!count?'비교 가능한 기록이 없습니다.':rate?`합계 ${sum} / ${units} · 유효한 경기의 합산 비율`:`총 ${sum}회 · ${count}경기 평균`
+ const note=!count?'비교 가능한 기록이 없습니다.':rate?`합계 ${sum} / ${units} · 유효한 경기의 합산 비율`:`총 ${sum}${unit} · ${count}경기 평균`
+ const currentText=showMetric(current.value,rate)
+ const averageText=showMetric(average,rate,true)
+ const label=`${metric.group} ${metric.label}, 이번 ${current.reason||currentText}, 직전 평균 ${average==null?'없음':averageText}, 차이 ${diff==null?'비교 불가':deltaText}, 유효 ${count}경기, 전체 ${samples.length}경기`
  return `<details class="metric" data-metric="${metric.id}">
- <summary class="metric-grid">
+ <summary class="metric-grid" aria-label="${label}">
  <span>${arrow}${metric.label}</span><span class="bars" aria-hidden="true">${bars}</span>
- <strong>${showMetric(current.value,rate)}</strong><span>${showMetric(average,rate,true)}</span>
+ <strong>${currentText}</strong><span>${averageText}</span>
  <b class="${tone}">${deltaText}</b><small>${count} / ${samples.length}</small></summary>
  <div class="sample-list"><b>${note}</b>${sampleRow(current,rate,true)}
  ${samples.map(x=>sampleRow(x,rate)).join('')}</div></details>`
 }
 function numbers(f){
  const n=view.prior.length
- const subtitle=n?`${n<filters.limit?'비교 가능한 이전 경기 ': '직전 '}${n}경기`:'이전 경기 없음'
- $('sheet').innerHTML=`<div class="section-title"><h3>${esc(team(f).name)} 경기 비교</h3>
- <span>${subtitle} · 지표를 열면 경기별 기록을 볼 수 있습니다.</span></div>
- <div class="metric-grid metric-head"><span>지표</span><span>과거부터 이번까지</span><span>이번</span>
+ const subtitle=n?`직전 ${n}경기와 비교`:'이전 경기 없음'
+ const groups=['공격','수비','효율']
+ const paths=['M4 16 16 4M6 4h10v10M4 10l6-6M10 16l6-6','M10 2 17 5v5q0 5-7 8-7-3-7-8V5Z M7 10l2 2 4-5','M2 15h3V9H2zM9 15h3V6H9zM16 15h2V3h-2z']
+ $('sheet').innerHTML=`<div class="section-title"><h3>${esc(team(f).name)} <span>${subtitle}</span></h3>
+ <span>지표를 펼치면 경기별 기록이 보입니다.</span></div>
+ <div class="metric-grid metric-head"><span>지표</span><span>이전 → 이번</span><span>이번</span>
  <span>직전 평균</span><span>차이</span><span>유효 / 전체</span></div>
- ${A.metrics.map(metricRow).join('')}
- <p class="muted">직전 평균에는 선택 경기를 포함하지 않습니다. 비율은 확인된 경기의 합계로 계산합니다. 승무패는 저장된 득점 기준이며 승부차기는 별도로 판독하지 않습니다.</p>`
+ ${groups.map((group,i)=>`<section class="metric-group"><h4><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[i]}"/></svg>${group}</h4>
+ <div>${A.metrics.filter(m=>m.group===group).map(metricRow).join('')}</div></section>`).join('')}
+ <p class="muted">직전 평균은 선택 경기를 제외한 유효 경기 기준입니다. 비율은 합산해 계산합니다. 승부차기는 별도로 판독하지 않습니다.</p>`
 }
 function duel(f){
  const [h,a]=f.sides
@@ -245,59 +325,106 @@ function form(){
  const targetAvg=valid.length?(sum(valid,g=>team(g).on_target)/valid.length).toFixed(1):'—'
  $('sheet').innerHTML=`<div class="trend"><h3>${wins('승')}승 ${wins('무')}무 ${wins('패')}패 <span>${sum(list,x=>team(x).score)}득점 · ${sum(list,x=>opponent(x).score)}실점</span></h3>
  <p>선택 경기까지 ${n}경기 · 평균 슈팅 ${average(team)}회 · 허용 슈팅 ${average(opponent)}회 · 유효 슈팅 ${targetAvg} (${valid.length}경기 확인)</p></div>
- <div class="legend"><i></i>슈팅 <i></i>허용 슈팅</div>
+ <div class="legend"><span>홈 – 원정</span><i></i>슈팅 <i></i>허용 슈팅</div>
  ${list.map(x=>`<button data-match="${esc(A.key(x))}" class="recent">${outcome(x)}<span>${fmtDate(x.date).slice(5)}</span>
- <b>${esc(opponent(x).name)} <small>${versus(x)}</small></b><strong>${team(x).score} – ${opponent(x).score}</strong>
+ <b>${esc(opponent(x).name)} <small>${versus(x)}</small></b>${score(x)}
  <div><i style="width:${team(x).shots/max*100}%"></i><i style="width:${opponent(x).shots/max*100}%"></i></div>
  <span>${team(x).shots} / ${opponent(x).shots}</span></button>`).join('')}
  <p class="muted">승무패는 저장된 득점 기준입니다. 승부차기는 따로 판독하지 않습니다.</p>`
 }
 
 const columns=[['name','선수'],['position','포지션'],['ca','CA'],['change','직전 대비'],['pa','PA'],['named','명단'],['starts','선발'],['subs','교체'],['goals','골'],['assists','도움']]
+const smallTable=matchMedia('(max-width:1060px)')
+const sortIcon='<svg width="10" height="9" viewBox="0 0 10 9" aria-hidden="true"><path fill="currentColor" d="M0 2L5 8L10 2"/></svg>'
 function players(){
- const f=view.fixture
  const groups=[['','현재 명단'],['named','기간 내 경기 명단'],['team','주요 팀'],['changed','기량 변동'],['played','기간 내 출전'],['prospect','21세 이하']]
  $('page').innerHTML=`<section class="roster"><div class="toolbar"><h1>선수단 <span id="count"></span></h1>
  <label class="search">${searchIcon}<input id="query" value="${esc(query)}" type="search" placeholder="선수 이름 검색" aria-label="선수 이름 검색"></label>
  <select id="group" aria-label="선수 필터">${groups.map(([k,t])=>`<option value="${k}" ${group===k?'selected':''}>${t}</option>`).join('')}</select></div>
- <p class="hint">${f?`${esc(selectorLabel())} · ${fmtDate(f.date)}까지 ${view.recent.length}경기 · 명단은 해당 기간에 이름이 확인된 경기 수입니다.`:'집계할 경기가 없습니다. 경기 분석에서 범위를 확인하세요.'}
- <br>CA·PA는 최신 저장 기준입니다. ${ts(save?.file_modified_unix_ms)}</p>
- <div class="scroll" id="table"></div></section><aside id="player"></aside>`
+ <div class="hint"><span id="rangeHint"></span><br><span id="abilityHint"></span><button id="moreColumns">다른 열 보기 →</button></div>
+ <div class="scroll" id="table" tabindex="-1"></div></section><aside id="player" tabindex="-1"></aside>`
+ updateHint()
  playerTable()
 }
-const sortIcon='<svg width="10" height="9" viewBox="0 0 10 9" aria-hidden="true"><path fill="currentColor" d="M0 2L5 8L10 2"/></svg>'
+function updateHint(){
+ const f=view.fixture
+ write($('rangeHint'),f?`${selectorLabel()} · ${f.date.replaceAll('-','.')}까지 ${view.recent.length}경기`:'집계할 경기가 없습니다. 경기 분석에서 범위를 확인하세요.')
+ write($('abilityHint'),`CA·PA 저장 기준   ${ts(save?.file_modified_unix_ms)}`)
+}
+function inGroup(p){
+ switch(group){
+  case 'named':return p.named>0
+  case 'played':return p.appearances>0
+  case 'changed':return !!p.change
+  case 'team':return p.teamId!=null && p.teamId===save?.history?.team_id
+  case 'prospect':return Number(p.html?.['나이'])>0 && Number(p.html['나이'])<=21
+  default:return !!p.html
+ }
+}
+let tableRows=[]
 function playerTable(){
- const fold=s=>s.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().replace(/\s/g,'')
- const rows=roster.filter(p=>{
-  if(!fold(p.name).includes(fold(query)))return false
-  switch(group){
-   case 'named':return p.named>0
-   case 'played':return p.starts+p.subs>0
-   case 'changed':return !!p.change
-   case 'team':return p.teamId!=null && p.teamId===save?.history?.team_id
-   case 'prospect':return Number(p.html?.['나이'])>0 && Number(p.html['나이'])<=21
-   default:return !!p.html
-  }
- })
+ const rows=roster.filter(inGroup)
  rows.sort((a,b)=>{
   const x=a[order],y=b[order]
   if(x==null||y==null)return (x==null)-(y==null)
   const c=typeof x==='string'?x.localeCompare(y):x-y
   return ascending?c:-c
  })
- if(!rows.some(p=>p.key===focusPlayer))focusPlayer=rows[0]?.key
- $('count').textContent=rows.length
- $('table').innerHTML=`<table><thead><tr>${columns.map(([k,l])=>`<th aria-sort="${k===order?ascending?'ascending':'descending':'none'}"><button data-sort="${k}">${l}${order===k?sortIcon:''}</button></th>`).join('')}</tr></thead>
- <tbody>${rows.map(p=>`<tr data-select="${p.key}" aria-selected="${p.key===focusPlayer}">
- <td><button data-select="${p.key}">${esc(p.name)}</button></td><td>${esc(p.position)}</td><td><b>${num(p.ca)}</b></td><td>${delta(p.change)}</td>
- <td>${num(p.pa)}</td><td>${p.named||'—'}</td>${columns.slice(6).map(([k])=>`<td>${num(p[k])}</td>`).join('')}</tr>`).join('')}</tbody></table>
- ${rows.length?'':empty('표시할 선수가 없습니다. 검색어나 필터를 변경하세요.')}`
+ const cols=smallTable.matches?[columns[0],['appearances','출전'],...columns.slice(8),...columns.slice(2,5),columns[1],...columns.slice(5,8)]:columns
+ const cell=(p,k)=>{
+  if(k==='name')return `<button data-select="${p.key}">${esc(p.name)}</button>`
+  if(k==='ca')return `<b>${num(p.ca)}</b>`
+  if(k==='change')return delta(p.change)
+  if(k==='named')return p.named||'—'
+  return esc(p[k])
+ }
+ const table=$('table')
+ table.innerHTML=`<table><thead><tr>${cols.map(([k,l])=>`<th ${k===order?`aria-sort="${ascending?'ascending':'descending'}"`:''}>${k==='appearances'?l:`<button data-sort="${k}">${l}${order===k?sortIcon:''}</button>`}</th>`).join('')}</tr></thead>
+ <tbody>${rows.map(p=>`<tr data-select="${p.key}">
+ ${cols.map(([k])=>`<td>${cell(p,k)}</td>`).join('')}</tr>`).join('')}</tbody></table>
+ <div id="noPlayers" class="empty" hidden>표시할 선수가 없습니다. 검색어나 필터를 변경하세요.</div>`
+ const nodes=table.querySelectorAll('tbody tr')
+ tableRows=rows.map((p,i)=>({p,node:nodes[i]}))
+ selectedRow=null
+ filterPlayers(true)
+}
+function filterPlayers(force=false){
+ const q=A.fold(query)
+ let first,selected,count=0
+ for(const row of tableRows){
+  const visible=row.p.search.includes(q)
+  if(row.node.hidden===visible)row.node.hidden=!visible
+  if(visible){
+   count++
+   first??=row
+   if(row.p.key===focusPlayer)selected=row
+  }
+ }
+ write($('count'),count)
+ $('noPlayers').hidden=!!count
+ selectPlayer(selected||first,force)
+}
+function selectPlayer(row,force=false){
+ if(!force && selectedRow===row)return
+ selectedRow?.node.removeAttribute('aria-selected')
+ selectedRow=row
+ selectedRow?.node.setAttribute('aria-selected','true')
+ focusPlayer=row?.p.key
  infoPlayer()
+ $('player').scrollTop=0
+}
+function updateTrend(){
+ const panel=$('trendHistory')
+ if(!panel)return
+ const history=trends[selectedRow?.p.uid]||[]
+ panel.innerHTML=history.length>1?`<h3>기량 변화 <small>저장 ${history.length}회</small></h3><div class="history">${history.map(([time,ca])=>`<span title="${ts(time)}">${ca}</span>`).join('')}</div>`:''
 }
 function infoPlayer(){
  const p=roster.find(r=>r.key===focusPlayer)
- if(!p){$('player').innerHTML=empty('선택한 선수가 없습니다.');return}
- const s=trends[p.uid]||[]
+ if(!p){
+  $('player').innerHTML=(rosterContext?'<button id="backMatch">선택 경기로 돌아가기</button>':'')+empty('선택한 선수가 없습니다.')
+  return
+ }
  const line=(k,v)=>`<div class="line"><span>${k}</span><b>${v}</b></div>`
  const f=view.fixture
  const a=p.entries.find(x=>x.g===f)?.a
@@ -307,73 +434,171 @@ function infoPlayer(){
  const label=p.html?[p.position,p.html['국적'],p.html['나이']&&`${p.html['나이']}세`].filter(Boolean).map(esc).join(' · '):'경기 기록 · 현재 명단에 없음'
  const stats=a?.played?`${line('골 / 도움',`${a.goals} / ${a.assists}`)}${line('슈팅 / 유효',`${a.shots} / ${a.on_target}`)}
  ${line('패스 성공/시도',`${a.completed} / ${a.passes} · ${pct(ratio(a.completed,a.passes))}`)}`:''
- $('player').innerHTML=`<div class="bio"><h2>${esc(p.name)}</h2><p>${label}</p>
- ${p.html?`<div class="ability"><span>현재 기량 <b>${num(p.ca)}</b></span><span>잠재 기량 <b>${num(p.pa)}</b></span></div>
- <p>저장 기준 · ${ts(save?.file_modified_unix_ms)}</p>`:''}</div>
- <div class="profile">
- ${f?`<button id="backMatch">${arrow}선택 경기로 돌아가기</button>
- <h3>${esc(opponent(f).name)} <small>${fmtDate(f.date)}</small></h3>
- ${line('출전',position(a))}${stats}${a?line('당시 체/경',pct(a.condition)):''}
+ const ability=p.html?`<div class="ability"><span>현재 기량 <b>${num(p.ca)}</b></span><span>잠재 기량 <b>${num(p.pa)}</b></span></div>
+ <p class="asof">저장 기준 · ${ts(save?.file_modified_unix_ms)}</p>`:''
+ const back=f?`<button id="backMatch">${arrow}선택 경기로 돌아가기</button>`:''
+ const selected=f?`<section class="appearance">
+ <h3>${esc(opponent(f).name)} <small>${fmtDate(f.date)} · ${versus(f)}</small></h3>
+ ${line('출전',position(a))}${stats}${a?line('당시 체/경',pct(a.condition)):''}</section>`:''
+ $('player').innerHTML=`<div class="bio"><h2 id="profileName" tabindex="-1">${esc(p.name)}</h2><p>${label}</p>
+ ${rosterContext?'':ability}</div>
+ <div class="profile">${rosterContext?back:'<button id="backList">'+arrow+'선수 목록으로 돌아가기</button>'}
+ ${selected}${rosterContext?ability:back}
+ ${f?`<section class="totals">
  <h3>선택 경기까지 ${view.recent.length}경기</h3>
  ${line('명단 확인',`${p.named} / ${view.recent.length}경기`)}
  ${p.named?`${line('선발 / 교체 / 미출전',`${p.starts} / ${p.subs} / ${p.named-p.starts-p.subs}`)}
  ${line('골 / 도움',`${p.goals} / ${p.assists}`)}`:'<p class="muted">이 기간의 경기 명단에서 확인되지 않았습니다.</p>'}
- <h3>이전 경기 명단 <small>체/경</small></h3>
+ </section><h3>이전 경기 명단 <small>체/경</small></h3>
  ${entries.slice(0,5).map(historyRow).join('')||'<p class="muted">선택한 범위에 이전 기록이 없습니다.</p>'}
- ${entries.length>5?`<details><summary>이전 ${entries.length-5}경기 더 보기</summary>${entries.slice(5).map(historyRow).join('')}</details>`:''}`:''}
+ ${entries.length>5?`<details id="olderGames"><summary id="moreAppearances">이전 ${entries.length-5}경기 더 보기</summary>${entries.slice(5).map(historyRow).join('')}</details>`:''}`:''}
  ${p.html?`<h3>저장 시점의 기량</h3>
  ${line('이전 저장 대비',delta(p.change))}${line('HTML 대비',delta(p.base))}${line('PA − CA',num(p.growth))}
  ${save?.compared_save_unix_ms?line('이전 저장',ts(save.compared_save_unix_ms)):''}
- ${s.length>1?`<h3>기량 변화 <small>저장 ${s.length}회</small></h3><div class="history">${s.map(([time,ca])=>`<span title="${ts(time)}">${ca}</span>`).join('')}</div>`:''}
+ <div id="trendHistory"></div>
  ${offline?'<p class="muted">전체 기량 이력은 Windows 앱에서 확인할 수 있습니다.</p>':''}
  <h3>내보낸 명단 <small>${esc(squad.date_hint||'HTML')}</small></h3>
  ${Object.entries(p.html).filter(([k])=>!['이름','포지션','국적','나이'].includes(k)).map(([k,v])=>line(esc(k),esc(v||'—'))).join('')}`:''}
  ${line('선수 ID',num(p.uid))}</div>`
+ updateTrend()
 }
 
+const liveStats=[['shots','슈팅'],['on_target','유효 슈팅'],['possession','점유율']]
 function live(){
- const r=statusData,o=r?.observed
- if(offline||!o){
-  $('page').innerHTML=empty(offline?'저장본입니다. 실시간 경기 정보는 Windows 앱에서 확인하세요.':'전광판이 보이면 경기 기록을 시작합니다. FM 창을 최소화하면 화면 읽기가 잠시 멈춥니다.')
-  return
- }
- const label=o.result_confirmed?'종료 확인':o.clock||'결과 미확인'
- const stats=[['슈팅',o.shots],['유효 슈팅',o.on_target],['점유율',o.possession]]
- $('page').innerHTML=`<section class="live-wrap"><h1>최근 전광판 <span>${ts(o.last_seen_unix_ms)}</span></h1>
- <p class="hint">팀명과 점수는 화면에서 읽은 잠정값입니다. 경기 분석에는 저장 파일에서 확인한 기록을 사용합니다.</p>
- <div class="board"><div class="scores"><div class="club">${iconShirt(0)}<h2>${esc(o.home)}</h2></div><div class="final"><div>${o.score[0]}<em>–</em>${o.score[1]}</div><small>${esc(label)}</small></div><div class="club">${iconShirt(1)}<h2>${esc(o.away)}</h2></div></div></div>
- <div class="measures">${stats.map(([n,m])=>compare(n,m?.values[0],m?.values[1],n==='점유율')+`<small>${m?'확인 '+ts(m.observed_unix_ms):'패널 미확인'}</small>`).join('')}</div>
- <h3>점수 변화 관측</h3>${o.score_changes.map(c=>`<div class="line"><span>${esc(c.clock)} · ${ts(c.observed_unix_ms)}</span><b>${c.score[0]} – ${c.score[1]}</b></div>`).join('')}</section>`
+ $('page').innerHTML=`<section class="live-wrap">
+ <h1>실시간 <span id="connectionLabel"></span></h1>
+ <p id="liveHint" class="hint"></p>
+ <div id="observed" hidden>
+ <h2>최근 전광판 <small id="lastSeen"></small></h2>
+ <div class="board">${pitch}<div class="scores"><div class="club">${iconShirt(0)}<h3 id="home"></h3></div>
+ <div class="final"><div id="liveScore"></div><small id="clock"></small></div>
+ <div class="club">${iconShirt(1)}<h3 id="away"></h3></div></div></div>
+ <div class="measures">${liveStats.map(([key,label])=>`<div id="${key}">${compare(label,null,null)}<small></small></div>`).join('')}</div>
+ <h2>점수 변화 관측</h2><div id="changes"></div>
+ <p class="muted">점수는 화면에서 읽은 잠정값입니다. 경기 분석은 세이브에서 확인한 기록을 사용합니다.</p>
+ </div></section>`
 }
+function updateLive(c){
+ const r=statusData,o=r?.observed
+ write($('connectionLabel'),`${c.label} · ${c.board}`)
+ const message=offline?'실시간 기록은 Windows 앱에서 확인하세요.'
+  :c.stale?'새 화면을 기다리고 있습니다. 마지막으로 확인한 기록을 표시합니다.'
+  :r?.state==='paused'?'FM 창을 복원하면 화면 읽기가 재개됩니다.'
+  :!c.online?r?.status||'FM 창을 확인하고 있습니다.'
+  :!r.screen?.board?'전광판이 보이면 경기 기록을 이어갑니다.'
+  :c.board==='기록 보류'?'다시 보기 등 확인이 필요한 장면은 기록에서 제외합니다.':'화면에서 전광판을 읽고 있습니다.'
+ write($('liveHint'),message)
+ const hidden=offline||!o
+ if($('observed').hidden!==hidden)$('observed').hidden=hidden
+ if(hidden)return
+ write($('lastSeen'),ts(o.last_seen_unix_ms))
+ write($('home'),o.home)
+ write($('away'),o.away)
+ write($('liveScore'),o.score.join(' – '))
+ write($('clock'),o.result_confirmed?'종료 확인':o.clock||'결과 미확인')
+ for(const [key] of liveStats){
+  const node=$(key),m=o[key]
+  const [a,b]=m?.values||[]
+  node.querySelectorAll('strong').forEach((e,i)=>{
+   const x=i?b:a
+   write(e,key==='possession'?pct(x):num(x))
+   const bar=node.querySelectorAll('i')[i],width=Number((a+b?100*x/(a+b):0).toFixed(3))+'%'
+   if(bar.style.width!==width)bar.style.width=width
+  })
+  write(node.querySelector('small'),m?'확인 '+ts(m.observed_unix_ms):'패널 미확인')
+ }
+ const changes=$('changes')
+ const list=o.score_changes||[]
+ while(changes.children.length>list.length)changes.lastChild.remove()
+ list.forEach((v,i)=>{
+  if(!changes.children[i])changes.insertAdjacentHTML('beforeend','<div class="line"><span></span><b></b></div>')
+  const row=changes.children[i]
+  write(row.firstChild,`${v.clock||'시각 미확인'} · ${ts(v.observed_unix_ms)}`)
+  write(row.lastChild,v.score.join(' – '))
+ })
+}
+
 function sources(){
- const r=statusData,s=r?.sources
- const entries=[
-  ['상태',offline?'오프라인 분석':r?.status],['마지막 화면 확인',ts(r?.last_success_unix_ms)],
-  ['저장 파일',save?.source],['수정 시각',ts(save?.file_modified_unix_ms)],['가져온 시각',ts(save?.imported_unix_ms)],
-  ['선수 연결',`${save?.players.length||0} / ${squad?.players.length||0}명`],
-  ['상세 경기',`${games.length}경기 · 검증 보류 ${save?.history?.skipped??0}경기`],
-  ['명단 기준',squad?.source],['HTML 수정 시각',ts(squad?.file_modified_unix_ms)],['세이브 이력',r?.history_error||(!offline && trends && Object.keys(trends).length?'SQLite 저장됨':'—')]
- ]
+ const labels=['FM 연결','전광판','마지막 전광판 확인','마지막 화면 확인','상태','저장 파일','수정 시각','가져온 시각','선수 연결','상세 경기','명단 기준','HTML 수정 시각','세이브 이력']
  $('page').innerHTML=`<div class="live-wrap"><h1>수집 상태와 자료 출처</h1>
- ${entries.map(([x,y])=>`<div class="line"><span>${x}</span><b>${esc(y)}</b></div>`).join('')}
- <p class="muted">선수단 HTML은 문서 폴더의 Sports Interactive / Football Manager 2020에서 찾습니다. 이름·포지션·현재 기량·잠재 기량을 포함해 내보내세요. 선수와 경기 기록은 games 폴더에서 최근에 수정된 세이브를 사용합니다.</p>
+ ${labels.map(x=>`<div class="line"><span>${x}</span><b></b></div>`).join('')}
+ <p class="muted">문서 폴더의 Sports Interactive / Football Manager 2020에 이름·포지션·현재 기량·잠재 기량을 포함한 선수단 HTML을 내보내세요. 경기 기록은 games 폴더에서 최근에 수정된 세이브를 사용합니다.</p>
  <p class="muted">체/경은 해당 경기의 표시값입니다. 집계에는 확인된 경기만 포함합니다. — 표시는 자료가 없거나 검증을 보류한 값입니다.</p></div>`
 }
+function updateSources(c=A.connection(statusData,offline)){
+ const r=statusData
+ const values=[c.label,c.board,ts(r?.observed?.last_seen_unix_ms),ts(r?.last_success_unix_ms),
+  offline?'오프라인 분석':r?.status,save?.source,ts(save?.file_modified_unix_ms),ts(save?.imported_unix_ms),
+  `${save?.players.length||0} / ${squad?.players.length||0}명`,`${games.length}경기 · 검증 보류 ${save?.history?.skipped??0}경기`,
+  squad?.source,ts(squad?.file_modified_unix_ms),r?.history_error||(!offline && Object.keys(trends).length?'SQLite 저장됨':'—')]
+ document.querySelectorAll('.source .line b').forEach((node,i)=>write(node,values[i]))
+}
 
+function restoreRoster(){
+ if(!rosterContext)return
+ const saved=rosterContext
+ query=saved.query;group=saved.group;order=saved.order;ascending=saved.ascending;focusPlayer=saved.focusPlayer
+ rosterContext=null
+ if($('query')){
+  $('query').value=query
+  $('group').value=group
+ }
+}
 function navigate(next){
  if(page==='match')rememberMatch()
+ if(page==='players' && rosterContext){
+  restoreRoster()
+  // Resume following only if the match is still the newest one.
+  if(!previousMatch?.pinned && view.fixture===view.list[0])view.pinned=null
+ }
+ if(next!=='players'){tableRows=[];selectedRow=null}
  page=next
  render()
  status()
 }
+function focusMatch(){
+ const control=previousMatch?.control
+ const target=control && document.querySelector(control)
+ focusControl(target||document.querySelector('[data-detail][aria-pressed=true]')||$('league'))
+}
+function backToMatch(){
+ navigate('match')
+ focusMatch()
+}
 function jump(key){
  if(!view.list.some(g=>A.key(g)===key))return
+ if(page==='match')rememberMatch()
+ if(previousMatch?.key && previousMatch.key!==key)trail.push(previousMatch)
+ restoreRoster()
  setScope(key)
  previousMatch=null
  detail='numbers'
  page='match'
+ tableRows=[];selectedRow=null
  render()
  status()
+ focusControl($('backCompare')||document.querySelector('[data-detail]'))
+ if(narrow.matches)($('backCompare')||$('detail')).scrollIntoView({block:'start'})
+}
+function backCompare(){
+ const state=trail.pop()
+ if(!state)return
+ Object.assign(filters,state.filters)
+ if(!games.some(g=>g.competition===filters.league))filters.league=''
+ setScope(state.key,true)
+ if(!view.pinned){
+  filters.league=''; filters.venue=''
+  setScope(null)
+  notice='새 저장본에서 비교하던 경기를 찾지 못해 전체 목록을 표시합니다.'
+  previousMatch=null
+ }else{
+  if(!state.pinned && view.fixture===view.list[0])view.pinned=null
+  previousMatch=state
+ }
+ detail=state.detail
+ render()
+ status()
+ focusMatch()
 }
 function changeRange(){
  const key=view.fixture && A.key(view.fixture)
@@ -384,71 +609,147 @@ function changeRange(){
  render()
  status()
 }
+function openProfile(){
+ selectedRow?.node.scrollIntoView({block:'nearest'})
+ $('player').scrollTop=0
+ if(narrow.matches)$('player').scrollIntoView({block:'start'})
+ focusControl($('profileName'))
+}
+function chooseGame(b){
+ previousMatch=null
+ setScope(b.dataset.match)
+ updateSelection()
+ matchDetail()
+ $('detail').scrollTop=0
+ revealSelection()
+ status()
+}
 document.addEventListener('click',e=>{
  const b=e.target.closest('button,tr[data-select]')
  if(!b)return
  const d=b.dataset
  if(d.page)return navigate(d.page)
+ if(b.id==='compact')return density(b.getAttribute('aria-pressed')!=='true')
+ if(b.id==='backCompare')return backCompare()
+ if(b.id==='backMatch')return backToMatch()
+ if(b.id==='backList')return focusControl(selectedRow?.node.querySelector('button'))
+ if(b.id==='toStats')return focusControl(document.querySelector('[data-detail]'))
+ if(b.id==='toSelection'){
+  revealSelection()
+  return focusControl($('gameList').querySelector('[aria-pressed=true]'))
+ }
+ if(b.id==='toggleGoals'){
+  showGoals=$('scorers').classList.toggle('expanded')
+  b.setAttribute('aria-expanded',String(showGoals))
+  return
+ }
+ if(b.id==='moreColumns'){
+  const table=$('table')
+  table.scrollLeft=table.scrollLeft?0:table.querySelector('[data-sort=ca]').closest('th').offsetLeft
+  return
+ }
  if(b.id==='resetScope'){
   filters.league=''; filters.venue=''
-  return changeRange()
+  changeRange()
+  return focusControl($('league'))
  }
  if(b.id==='latest'){
   setScope(view.pinned?null:A.key(view.fixture))
   previousMatch=null
   render()
   status()
-  $('latest').focus({preventScroll:true})
-  return
+  return focusControl($('latest'))
  }
- if(d.match){
-  const fromList=b.classList.contains('game')
-  if(!fromList)return jump(d.match)
-  setScope(d.match)
-  document.querySelectorAll('#gameList button').forEach(x=>x.setAttribute('aria-pressed',x.dataset.match===d.match))
-  $('latest').setAttribute('aria-pressed','false')
-  matchDetail()
-  $('detail').scrollTop=0
-  revealSelection()
-  status()
- }
+ if(d.match)return b.classList.contains('game')?chooseGame(b):jump(d.match)
  if(d.detail){
   detail=d.detail
   matchDetail()
-  document.querySelector('[data-detail="'+detail+'"]').focus({preventScroll:true})
+  focusControl(document.querySelector('[data-detail="'+detail+'"]'))
  }
  if(d.player){
+  rosterContext={query,group,order,ascending,focusPlayer,matchKey:A.key(view.fixture)}
   focusPlayer=d.player
   query=''
   group=roster.find(p=>p.key===focusPlayer)?.html?'':'named'
   navigate('players')
-  $('table').querySelector('[aria-selected=true]')?.scrollIntoView({block:'nearest'})
-  if(window.innerWidth<=740)$('player').scrollIntoView({block:'start'})
+  openProfile()
  }
- if(b.id==='backMatch')navigate('match')
  if(d.select){
-  focusPlayer=d.select
-  document.querySelectorAll('#table tbody tr').forEach(t=>t.setAttribute('aria-selected',t.dataset.select===d.select))
-  infoPlayer()
-  $('player').scrollTop=0
+  selectPlayer(tableRows.find(row=>row.p.key===d.select))
+  openProfile()
  }
  if(d.jump)jump(d.jump)
  if(d.sort){
   ascending=order===d.sort?!ascending:['name','position'].includes(d.sort)
   order=d.sort
   playerTable()
-  document.querySelector('[data-sort="'+order+'"]').focus({preventScroll:true})
+  focusControl(document.querySelector('[data-sort="'+order+'"]'))
  }
+})
+document.addEventListener('keydown',e=>{
+ if(e.isComposing||e.altKey||e.metaKey||e.ctrlKey)return
+ if(e.key==='Escape'){
+  if(page==='players' && rosterContext && e.target.id!=='query')backToMatch()
+  else if(page==='match' && trail.length && e.target.tagName!=='SELECT')backCompare()
+ }
+ const b=e.target
+ if(!b.matches('.game'))return
+ const next=({ArrowUp:b.previousElementSibling,ArrowLeft:b.previousElementSibling,
+  ArrowDown:b.nextElementSibling,ArrowRight:b.nextElementSibling,
+  Home:b.parentElement.firstElementChild,End:b.parentElement.lastElementChild})[e.key]
+ if(!(next instanceof HTMLButtonElement))return
+ e.preventDefault()
+ chooseGame(next)
+ focusControl(next)
 })
 document.addEventListener('change',e=>{
  const id=e.target.id
  if(['league','venue','limit'].includes(id)){
   filters[id]=id==='limit'?Number(e.target.value):e.target.value
   changeRange()
-  $(id).focus({preventScroll:true})
+  focusControl($(id))
  }
  if(id==='group'){group=e.target.value;playerTable()}
 })
-document.addEventListener('input',e=>{if(e.target.id==='query'){query=e.target.value;playerTable()}})
+document.addEventListener('input',e=>{
+ if(e.target.id==='query'){
+  query=e.target.value
+  filterPlayers()
+  $('table').scrollTop=0
+ }
+})
+document.addEventListener('compositionstart',e=>{if(e.target.id==='query')composing=true})
+document.addEventListener('compositionend',e=>{
+ if(e.target.id!=='query')return
+ composing=false
+ query=e.target.value
+ if(deferred){
+  const snapshot=deferred
+  deferred=null
+  receive(snapshot)
+ }else filterPlayers()
+})
+// Chromium can leave a partly visible header clipped when tabbing horizontally.
+document.addEventListener('focusin',e=>{
+ if(!e.target.matches('[data-sort]'))return
+ const box=$('table'), bounds=box.getBoundingClientRect()
+ const first=box.querySelector('th')
+ const left=bounds.left+(!smallTable.matches && !first.contains(e.target)?first.offsetWidth:0)
+ const right=bounds.left+box.clientWidth
+ const rect=e.target.getBoundingClientRect()
+ if(rect.left<left)box.scrollLeft+=Math.floor(rect.left-left)-3
+ else if(rect.right>right)box.scrollLeft+=Math.ceil(rect.right-right)+3
+})
+document.addEventListener('scroll',e=>{
+ if(e.target.id==='table')write($('moreColumns'),e.target.scrollLeft?'← 기록 보기':'다른 열 보기 →')
+},true)
+smallTable.addEventListener('change',()=>{
+ if(page!=='players')return
+ const active=currentControl()
+ const top=$('table').scrollTop
+ playerTable()
+ $('table').scrollTop=top
+ if(active)focusControl(document.querySelector(active))
+})
 window.chrome?.webview?.addEventListener('message',e=>receive(e.data))
 setInterval(()=>{if(!offline)status()},2000)

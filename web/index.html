@@ -9,16 +9,19 @@
 </head>
 <body>
 <header>
-  <div class="brand"><svg width="33" height="36" viewBox="0 0 34 36" aria-hidden="true">
-  <path d="M2 3 17 1 32 3V17Q32 27 17 35 2 27 2 17Z" fill="#327dff"/>
-  <path d="M8 10H26M8 17H21M8 24H16" fill="none" stroke="white" stroke-width="3.4"/>
+  <div class="brand"><svg width="30" height="32" viewBox="0 0 34 36" aria-hidden="true">
+  <path d="M2 3 17 1 32 3V17Q32 27 17 35 2 27 2 17Z" fill="currentColor"/>
+  <path d="M8 10H26M8 17H21M8 24H16" fill="none" stroke="var(--base)" stroke-width="3.4"/>
   </svg><div>FM20 <span>Companion</span></div></div>
   <nav id="mainnav" aria-label="화면">
     <button data-page="match" aria-current="page">경기 분석</button>
     <button data-page="players">선수단</button>
     <button data-page="live">실시간</button>
   </nav>
+  <div class="actions">
+  <button id="compact" aria-pressed="false" title="화면 밀도 전환"><svg width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M1 3h14M1 8h14M1 13h14M4 3v10"/></svg>컴팩트</button>
   <button id="connection" data-page="source" title="수집 상태와 자료 출처"><i></i><span id="status">연결 준비 중</span><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="10" cy="10" r="8"/><path d="M10 9v5M10 5v2"/></svg></button>
+  </div>
 </header>
 <div id="warning" role="status" hidden></div>
 <main id="page"><div class="empty">최근 저장본을 확인하고 있습니다.</div></main>

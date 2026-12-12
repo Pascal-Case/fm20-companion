@@ -115,3 +115,42 @@ test('Same name with distinct UIDs, unused substitutes and missing appearances s
   const ambiguous=A.players(squad,save,A.scope(games))
   assert.ok(ambiguous.filter(p=>p.name==='Test Player').every(p=>p.ca==null))
 })
+
+test('Home always scores on the left and the verdict follows our team', () => {
+  for (const us of [0,1]) {
+    for (const [home,away,result] of [[0,2,'패승'],[3,1,'승패'],[1,1,'무무']]) {
+      const g=fixture(1,us)
+      g.sides[0].score=home
+      g.sides[1].score=away
+      assert.deepEqual(A.scoreline(g),{home,away,verdict:result[us]})
+    }
+  }
+})
+
+test('Board visibility is independent of a running game and past observations', () => {
+  const r={state:'collecting',expires_unix_ms:100,observed:{score:[3,1]},screen:{}}
+  assert.equal(A.connection(r,false,99).board,'전광판 대기')
+  r.screen.board={}
+  assert.equal(A.connection(r,false,99).board,'전광판 감지')
+  r.screen.kind='replay'
+  assert.equal(A.connection(r,false,99).board,'기록 보류')
+  assert.equal(A.connection(r,false,100).stale,true)
+  assert.equal(A.connection(r,true,10).board,'오프라인')
+  for(const state of ['waiting','error','stopped','paused']){
+    const c=A.connection({...r,state},false,20)
+    assert.equal(c.board,'읽기 중지')
+    assert.equal(c.online,false)
+  }
+})
+
+test('Search and appearances distinguish unmatched, unused and played', () => {
+  assert.equal(A.fold('Álex Lee'),A.fold('alexlee'))
+  assert.equal(A.fold('가 나'),A.fold('가나'))
+  const g=fixture(1)
+  g.lineup=[{uid:1,played:false},{uid:2,played:true,goals:0,assists:0}]
+  const players=['가','나','다'].map((name,i)=>({name,uid:i+1}))
+  const squad={players:players.map(p=>({'이름':p.name}))}
+  const list=A.players(squad,{players},A.scope([g]))
+  assert.deepEqual(list.map(p=>p.appearances),[0,1,null])
+  assert.equal(list[0].search,A.fold('가'))
+})
