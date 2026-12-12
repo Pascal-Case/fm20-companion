@@ -217,6 +217,9 @@ pub fn show(rx: &Receiver<Update>, dir: &Path) -> Result<()> {
                     if let Some(trends) = update.trends {
                         send(&web, &serde_json::json!({"trends":trends}))?;
                     }
+                    if let Some(records) = update.observed_history {
+                        send(&web, &serde_json::json!({"observed_history":records}))?;
+                    }
                     send(&web, &update.reading)?;
                 }
             }

@@ -196,11 +196,12 @@ impl Sources {
                 .map_err(|_| anyhow::anyhow!("세이브 처리 중단"))??;
             self.publish(dir, &src, data)?;
         }
-        if self
-            .snapshot
-            .as_ref()
-            .is_some_and(|s| src.matches(s) && s.history.is_some())
-        {
+        if self.snapshot.as_ref().is_some_and(|s| {
+            src.matches(s)
+                && s.history.as_ref().is_some_and(|h| {
+                    h.tactics_schema == crate::formation::SCHEMA || h.warning.is_some()
+                })
+        }) {
             self.state.save_status = "저장 기준".into();
             return Ok(());
         }

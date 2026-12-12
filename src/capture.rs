@@ -105,6 +105,17 @@ pub struct Frame {
     pub captured_ms: u64,
 }
 
+// A new candidate needs one more full read before resuming faster clock checks.
+fn clock_only(
+    board: Option<&crate::board::Board>,
+    last_full: Option<Instant>,
+    confirm: bool,
+) -> bool {
+    !confirm
+        && board.is_some_and(|b| !b.shifted && !b.paused)
+        && last_full.is_some_and(|t| t.elapsed() < Duration::from_secs(3))
+}
+
 impl Reader {
     pub fn new() -> Result<Self> {
         let hwnd = window()?;
@@ -177,7 +188,7 @@ impl Reader {
         Ok(bitmap)
     }
 
-    pub fn read(&mut self) -> Result<Frame> {
+    pub fn read(&mut self, confirm: bool) -> Result<Frame> {
         let bitmap = self.frame()?;
         let captured_ms = crate::now();
         let board = crate::board::Top::from_bitmap(&bitmap)
@@ -185,11 +196,7 @@ impl Reader {
             .unwrap_or_default();
         // Read the clock every pass and the rest of a playing screen less often.
         // A shifted/end-of-match panel always needs its full text immediately.
-        if board.as_ref().is_some_and(|b| !b.shifted && !b.paused)
-            && self
-                .last_full
-                .is_some_and(|t| t.elapsed() < Duration::from_secs(3))
-        {
+        if clock_only(board.as_ref(), self.last_full, confirm) {
             bitmap.Close()?;
             return Ok(Frame {
                 board,
@@ -244,5 +251,63 @@ impl Drop for Reader {
     fn drop(&mut self) {
         let _ = self.session.Close();
         let _ = self.pool.Close();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{board::Board, live, matches::Book};
+
+    #[test]
+    fn candidate_requires_a_second_full_read_while_the_clock_is_running() {
+        let mut book = Book::default();
+        let mut frame = Frame {
+            board: Some(Board {
+                home: "Blue".into(),
+                away: "Green".into(),
+                home_goals: 0,
+                away_goals: 1,
+                clock: Some("27:30".into()),
+                paused: false,
+                shifted: false,
+            }),
+            lines: vec![Line {
+                x: 64,
+                y: 250,
+                text: "Blue 4-3-3".into(),
+            }],
+            words: vec![],
+            width: 1920,
+            height: 1080,
+            captured_ms: 100,
+        };
+        let fast = |book: &Book, frame: &Frame| {
+            clock_only(
+                frame.board.as_ref(),
+                Some(Instant::now()),
+                book.needs_confirmation(frame.captured_ms),
+            )
+        };
+        book.observe(&live::recognize(&frame, None), frame.captured_ms);
+        assert!(!fast(&book, &frame));
+        assert!(!book.needs_confirmation(6000));
+        frame.captured_ms += 1300;
+        frame.board.as_mut().unwrap().clock = Some("27:48".into());
+        book.observe(&live::recognize(&frame, None), frame.captured_ms);
+        assert!(fast(&book, &frame));
+        assert_eq!(
+            book.latest.as_ref().unwrap().formations[0][0].clock,
+            "27:30"
+        );
+        frame.lines[0].text = "Blue 3-4-3".into();
+        frame.captured_ms += 4000;
+        book.observe(&live::recognize(&frame, None), frame.captured_ms);
+        assert!(!fast(&book, &frame));
+        book.interrupt();
+        assert!(fast(&book, &frame));
+        frame.captured_ms += 1300;
+        book.observe(&live::recognize(&frame, None), frame.captured_ms);
+        assert_eq!(book.latest.as_ref().unwrap().formations[0].len(), 1);
     }
 }

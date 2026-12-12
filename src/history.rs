@@ -46,6 +46,25 @@ impl History {
         )?;
         Ok(())
     }
+    /// Return only compact scoreboard records. Never load raw OCR lines here.
+    pub fn recent_formations(&self) -> Result<Vec<Record>> {
+        let mut q = self
+            .0
+            .prepare("SELECT data FROM observed ORDER BY first_seen DESC LIMIT 50")?;
+        let mut recent = Vec::new();
+        let rows = q.query_map([], |row| row.get::<_, String>(0))?;
+        for row in rows {
+            if let Ok(record) = serde_json::from_str::<Record>(&row?)
+                && record.formations.iter().any(|points| !points.is_empty())
+            {
+                recent.push(record);
+                if recent.len() == 20 {
+                    break;
+                }
+            }
+        }
+        Ok(recent)
+    }
     pub fn sync(&mut self, s: &Snapshot) -> Result<Trends> {
         let Some(h) = s.history.as_ref().filter(|h| h.team_id != 0) else {
             return Ok(Trends::new());
@@ -108,6 +127,55 @@ impl History {
                 .push([r.get(1)?, r.get(2)?, r.get(3)?]);
         }
         Ok(series)
+    }
+}
+
+#[cfg(test)]
+mod formation_tests {
+    use super::*;
+    use crate::matches::FormationPoint;
+
+    #[test]
+    fn recent_records_skip_legacy_rows_and_keep_the_latest_twenty_matches() {
+        let h = History(Connection::open_in_memory().unwrap());
+        h.0.execute_batch(
+            "CREATE TABLE observed(first_seen INTEGER PRIMARY KEY, last_seen INTEGER, data TEXT)",
+        )
+        .unwrap();
+        let mut record = Record::default();
+        let mut old = serde_json::to_value(&record).unwrap();
+        old.as_object_mut().unwrap().remove("formations");
+        assert!(
+            serde_json::from_value::<Record>(old.clone())
+                .unwrap()
+                .formations
+                .iter()
+                .all(Vec::is_empty)
+        );
+        h.0.execute("INSERT INTO observed VALUES(80,80,?)", [old.to_string()])
+            .unwrap();
+        h.0.execute_batch("INSERT INTO observed VALUES(81,81,'invalid')")
+            .unwrap();
+        record.formations[1].push(FormationPoint {
+            name: "4-1-4-1".into(),
+            clock: "05:00".into(),
+            score: [0, 0],
+            observed_unix_ms: 1,
+            metrics: Default::default(),
+        });
+        for n in 1..=24 {
+            record.first_seen_unix_ms = n;
+            record.last_seen_unix_ms = n;
+            h.observe(&record).unwrap();
+        }
+        record.last_seen_unix_ms = 30;
+        record.score = [0, 1];
+        h.observe(&record).unwrap();
+        let records = h.recent_formations().unwrap();
+        assert_eq!(records.len(), 20);
+        assert_eq!(records[0].score, [0, 1]);
+        assert_eq!(records[0].formations[1][0].name, "4-1-4-1");
+        assert_eq!(records[19].first_seen_unix_ms, 5);
     }
 }
 

@@ -1,7 +1,7 @@
 //! Read the detailed match records in FM20 20.4.4 match_stats_cfg.dat.
 //! Each pks table has an index of independently compressed records. Reject a
 //! record if the teams, mirrored score or player totals contradict the header.
-use crate::{savegame::Player, squad::Squad};
+use crate::{formation, savegame::Player, squad::Squad};
 use anyhow::{Result, ensure};
 use flate2::read::ZlibDecoder;
 use memchr::{memchr_iter, memmem};
@@ -13,6 +13,8 @@ use std::{
 
 #[derive(Default, Debug, Clone, Serialize, Deserialize)]
 pub struct Report {
+    #[serde(default)]
+    pub tactics_schema: u8,
     pub team_id: u32,
     pub matches: Vec<Fixture>,
     pub skipped: usize,
@@ -36,6 +38,8 @@ pub struct Fixture {
     pub goals: Vec<Goal>,
     pub lineup: Vec<Appearance>,
     pub tactics: Vec<String>,
+    #[serde(default)]
+    pub formations: [formation::Timeline; 2],
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Side {
@@ -68,6 +72,14 @@ pub struct Appearance {
     pub passes: u8,
     pub completed: u8,
     pub condition: Option<u8>,
+    #[serde(default)]
+    pub starting_role: Option<String>,
+    #[serde(default)]
+    pub last_role: Option<String>,
+    #[serde(default)]
+    pub on_minute: Option<u8>,
+    #[serde(default)]
+    pub off_minute: Option<u8>,
 }
 fn u32at(b: &[u8], i: usize) -> Option<u32> {
     Some(u32::from_le_bytes(b.get(i..i + 4)?.try_into().ok()?))
@@ -75,7 +87,7 @@ fn u32at(b: &[u8], i: usize) -> Option<u32> {
 fn u16at(b: &[u8], i: usize) -> Option<u16> {
     Some(u16::from_le_bytes(b.get(i..i + 2)?.try_into().ok()?))
 }
-fn label(b: &[u8], at: usize) -> Option<&str> {
+pub(crate) fn label(b: &[u8], at: usize) -> Option<&str> {
     let len = u32at(b, at)? as usize;
     if !(1..=180).contains(&len) {
         return None;
@@ -188,7 +200,7 @@ fn parse_side(
     side: usize,
     names: &HashMap<u32, Identity>,
     name: String,
-) -> Option<(Side, Vec<Appearance>)> {
+) -> Option<(Side, Vec<Appearance>, Vec<formation::Slot>)> {
     let count = *b.get(at + 8)? as usize;
     if !(11..=32).contains(&count) {
         return None;
@@ -205,6 +217,7 @@ fn parse_side(
         completed: u16at(b, stats + 26)?,
     };
     let mut ps = Vec::with_capacity(count);
+    let mut slots = Vec::with_capacity(count);
     let mut seen = HashSet::new();
     let start = at + 150;
     for i in memchr_iter(1, b.get(start..(at + 7000).min(b.len()))?) {
@@ -221,7 +234,24 @@ fn parse_side(
         }
         let started = ps.len() < 11;
         let played = started || u16at(raw, 69)? > 0;
+        let slot = formation::Slot {
+            uid: person.uid,
+            start: u32at(raw, 11)?,
+            end: u32at(raw, 16)?,
+            off: raw[54],
+            on: raw[58],
+        };
         ps.push(Appearance {
+            starting_role: started
+                .then(|| formation::role(slot.start))
+                .flatten()
+                .map(str::to_owned),
+            last_role: played
+                .then(|| formation::role(slot.end))
+                .flatten()
+                .map(str::to_owned),
+            on_minute: (played && !started && (1..=150).contains(&slot.on)).then_some(slot.on),
+            off_minute: (played && (1..=150).contains(&slot.off)).then_some(slot.off),
             name: person.name.clone(),
             uid: person.uid,
             played,
@@ -234,6 +264,7 @@ fn parse_side(
             completed: raw[74],
             condition: (raw[21] <= 100).then_some(raw[21]),
         });
+        slots.push(slot);
         if ps.len() == count {
             break;
         }
@@ -254,7 +285,7 @@ fn parse_side(
     {
         team.on_target = None
     }
-    Some((team, ps))
+    Some((team, ps, slots))
 }
 
 fn details(
@@ -292,6 +323,10 @@ fn details(
     let mut lineup = Vec::new();
     let mut sides = Vec::new();
     let mut tactics = Vec::new();
+    let mut formations = [
+        formation::Timeline::default(),
+        formation::Timeline::default(),
+    ];
     let mut mirrored = [0; 2];
     for side in 0..2 {
         let x = refpos + side * 30;
@@ -302,7 +337,8 @@ fn details(
         let pos = memmem::find_iter(b.get(begin..21500.min(b.len()))?, tag)
             .map(|p| begin + p + 1)
             .find(|&p| b.get(p + 8).is_some_and(|n| (11..=32).contains(n)))?;
-        let (record, players) = parse_side(b, pos, side, &people, name)?;
+        let (record, players, slots) = parse_side(b, pos, side, &people, name)?;
+        formations[side] = formation::timeline(b, side as u8, &slots);
         mirrored[1 - side] = b[pos + 11];
         if goals.iter().filter(|g| g.side as usize == side).count() != record.score as usize {
             return None;
@@ -310,11 +346,10 @@ fn details(
         sides.push(record);
         if side == us {
             lineup = players;
-            // This is the team's saved tactical label. A record can also
-            // contain other presets. Do not attribute 90 minutes to it.
+            // Read the named preset only inside this team's block, before the fallback presets.
             let part = b.get(team..(team + 6800).min(b.len()))?;
             if let Some(t) =
-                memmem::find_iter(part, b"\xf8\x07\x00").find_map(|p| label(part, p + 3))
+                memmem::find(part, b"\x22\x21\x00\xf8\x07").and_then(|p| label(part, p + 6))
             {
                 tactics.push(t.to_string())
             }
@@ -332,6 +367,7 @@ fn details(
         goals,
         lineup,
         tactics,
+        formations,
     })
 }
 
@@ -364,6 +400,7 @@ pub fn parse(table: &[u8], base: &Squad, players: &[Player], year: u16) -> Resul
         .ok_or_else(|| anyhow::anyhow!("주요 소속 팀 확인 불가"))?;
     let roster = players.iter().map(|p| (p.uid, p.name.as_str())).collect();
     let mut report = Report {
+        tactics_schema: formation::SCHEMA,
         team_id,
         ..Default::default()
     };

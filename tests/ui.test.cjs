@@ -196,5 +196,55 @@ test('Dashboard keyboard, snapshot and layout regressions',async t=>{
     await load({...state,expires_unix_ms:1})
     assert.match(await el('#connectionLabel').innerText(),/갱신 지연/)
   })
+
+  await t.test('Live formation archives stay selected through scoreboard updates',async()=>{
+    const point={name:'4-4-2',clock:'12:00',score:[1,0],observed_unix_ms:1000,metrics:{shots:[3,2]}}
+    const prior={home:'Local',away:'Guests',first_seen_unix_ms:900,last_seen_unix_ms:2000,
+      score:[1,1],shots:{values:[5,6],observed_unix_ms:2000},formations:[[point],[]]}
+    await load({observed_history:[prior]})
+    await el('#observation').selectOption('900')
+    assert.match(await el('#homeShape').innerText(),/4-4-2 · 12:00/)
+    await load({state:'collecting',observed:{home:'Blue',away:'Red',score:[0,0],last_seen_unix_ms:3000}})
+    assert.equal(await el('#boardHeading').innerText(),'보관한 전광판')
+    assert.deepEqual((await el('#shapeObservations tbody td').allInnerTexts()).slice(1),['4-4-2','0 – 1','2 – 4','—','—'])
+    await el('#observation').selectOption('')
+    assert.equal(await el('#home').innerText(),'Blue')
+    assert.equal(await el('#shapeObservations tbody').count(),0)
+  })
+
+  await t.test('Formation changes, team switch, profile return and unavailable records',async()=>{
+    const data=snapshot(5)
+    const a={name:'4-4-2',roles:'DL DC DC DR ML MC MC MR ST ST'.split(' ')}
+    const b={name:'4-1-4-1',roles:'DL DC DC DR DM ML MC MC MR ST'.split(' ')}
+    for(const f of data.save.history.matches){
+      f.formations=[{opening:b,closing:a,changes:[]},{opening:a,closing:a,reconciled:true,
+        changes:[{minute:49,shape:b,tactic:'<wide>'},{minute:75,shape:a}]}]
+      f.lineup[0].starting_role='DC'
+      f.lineup[0].off_minute=49
+    }
+    await load(data)
+    await click('[data-page=match]')
+    await el('#venue').selectOption('1')
+    await el('.game').last().click()
+    await click('[data-detail=tactics]')
+    assert.equal(await el('#shapeSide1').getAttribute('aria-pressed'),'true')
+    assert.equal(await el('.shape-field text').count(),22)
+    assert.equal(await el('#phase1 .preset').textContent(),'<wide>')
+    await el('#phase1').focus()
+    await press('Enter')
+    assert.deepEqual(await el('.shape-field figcaption b').allInnerTexts(),['4-4-2','4-1-4-1'])
+    await click('.position-log summary')
+    await click('.position-log button')
+    await click('#backMatch')
+    assert.ok(await active('.position-log button'))
+    assert.equal(await el('#phase1').getAttribute('aria-pressed'),'true')
+    await click('#showClosing')
+    assert.equal(await el('.shape-field figcaption b').last().innerText(),'4-4-2')
+    await click('#shapeSide0')
+    assert.equal(await el('.phase strong').count(),0)
+    assert.match(await el('.phase-list').innerText(),/변경 시점/)
+    await load(snapshot(5))
+    assert.match(await el('#sheet').innerText(),/선발 배치를 확인하지 못했습니다/)
+  })
   assert.deepEqual(issues,[])
 })

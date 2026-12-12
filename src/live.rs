@@ -13,6 +13,7 @@ pub struct Live {
     pub board: Option<Board>,
     pub visible_players: Vec<String>,
     pub metrics: Metrics,
+    pub formations: [Option<String>; 2],
     pub game_date: Option<String>,
     pub score_candidate: Option<String>,
     pub clock_candidate: Option<String>,
@@ -97,6 +98,105 @@ fn identify(s: &Squad, lines: &[Line]) -> Vec<String> {
     found
 }
 
+// A lone row of numbers or a tactic name elsewhere on screen is not a
+// team assignment. Require a unique scoreboard name or an explicit side.
+fn formations(lines: &[Line], board: &Board, width: i32, height: i32) -> [Option<String>; 2] {
+    static SHAPE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"[0-9]+(?:\s*[-–—−]\s*[0-9]+){2,4}").unwrap());
+    let compact = |s: &str| s.split_whitespace().collect::<String>().to_lowercase();
+    let names = [compact(&board.home), compact(&board.away)];
+    let identify = |s: &str| {
+        let t = compact(s);
+        let label = t.trim_matches(|c: char| matches!(c, ':' | '·' | '|' | '(' | ')' | '-'));
+        let label = label
+            .trim_end_matches("포메이션")
+            .trim_end_matches("전술")
+            .trim_end_matches(':');
+        if label.is_empty() {
+            return None;
+        }
+        match label {
+            "홈" | "홈팀" => Some(0),
+            "원정" | "원정팀" => Some(1),
+            _ if names[0] != names[1] => names.iter().position(|name| name == label),
+            _ => None,
+        }
+    };
+    let mut result = [None, None];
+    let mut ambiguous = [false; 2];
+    for line in lines {
+        let mut matches = SHAPE.find_iter(&line.text);
+        let Some(m) = matches.next() else { continue };
+        if matches.next().is_some() {
+            continue;
+        }
+        let before = &line.text[..m.start()];
+        let after = &line.text[m.end()..];
+        if before.trim_end().ends_with(['-', '–', '—', '−'])
+            || after.trim_start().starts_with(['-', '–', '—', '−'])
+        {
+            continue;
+        }
+        let digits: Vec<u8> = m
+            .as_str()
+            .split(['-', '–', '—', '−'])
+            .filter_map(|v| {
+                let v = v.trim().as_bytes();
+                (v.len() == 1 && (b'1'..=b'5').contains(&v[0])).then(|| v[0] - b'0')
+            })
+            .collect();
+        if digits.len() != m.as_str().split(['-', '–', '—', '−']).count()
+            || digits.iter().sum::<u8>() != 10
+        {
+            continue;
+        }
+        let suffix = compact(after);
+        if suffix.contains("예정") || suffix.contains("미적용") || identify(after).is_some() {
+            continue;
+        }
+        let mut side = identify(before);
+        if side.is_none()
+            && matches!(
+                compact(before).trim_end_matches(':'),
+                "" | "포메이션" | "전술"
+            )
+        {
+            for other in lines {
+                if other.y > line.y + height / 80
+                    || line.y - other.y > height / 18
+                    || (line.x - other.x).abs() > width / 7
+                {
+                    continue;
+                }
+                if let Some(i) = identify(&other.text) {
+                    if side.is_some_and(|old| old != i) {
+                        side = None;
+                        break;
+                    }
+                    side = Some(i)
+                }
+            }
+        }
+        if let Some(i) = side {
+            let name = digits
+                .iter()
+                .map(u8::to_string)
+                .collect::<Vec<_>>()
+                .join("-");
+            if result[i].as_ref().is_some_and(|prev| prev != &name) {
+                ambiguous[i] = true
+            }
+            result[i] = Some(name)
+        }
+    }
+    for i in 0..2 {
+        if ambiguous[i] {
+            result[i] = None
+        }
+    }
+    result
+}
+
 pub fn recognize(frame: &Frame, squad: Option<&Squad>) -> Live {
     let mut live = extract(&frame.lines, frame.height);
     let header = frame
@@ -143,6 +243,9 @@ pub fn recognize(frame: &Frame, squad: Option<&Squad>) -> Live {
     if let Some(b) = board {
         live.score_candidate = Some(format!("{} - {}", b.home_goals, b.away_goals));
         live.clock_candidate = b.clock.clone();
+        if matches!(live.kind, "playing" | "extra_time" | "paused") && b.clock.is_some() {
+            live.formations = formations(&frame.lines, b, frame.width, frame.height);
+        }
         live.board = Some(b.clone());
         live.metrics = Metrics {
             shots: metric(&frame.words, "슈팅"),
@@ -217,6 +320,46 @@ mod tests {
             y,
             text: text.to_owned(),
         }
+    }
+    #[test]
+    fn require_verified_team_and_ten_outfield_players() {
+        let board = Board {
+            home: "Sky".into(),
+            away: "Red".into(),
+            home_goals: 1,
+            away_goals: 0,
+            clock: Some("12:00".into()),
+            paused: false,
+            shifted: false,
+        };
+        let read = |rows: &[Line]| formations(rows, &board, 1600, 900);
+        assert_eq!(
+            read(&[
+                line("Sky 4 - 2 - 3 - 1 넓게", 200),
+                line("원정팀 3–4–1–2", 300)
+            ]),
+            [Some("4-2-3-1".into()), Some("3-4-1-2".into())]
+        );
+        assert_eq!(
+            read(&[line("Sky", 200), line("4-4-2", 221)])[0].as_deref(),
+            Some("4-4-2")
+        );
+        for v in [
+            "4-2-3-1",
+            "Sky 2024-4-2",
+            "Sky 4-3-2",
+            "Sky 4-4-2 미적용",
+            "Sky 4-4-2 Red",
+            "Sky 4-4-2-0",
+            "Sky 4-3-3 3-4-3",
+            "Other 4-3-3",
+        ] {
+            assert_eq!(read(&[line(v, 150)]), [None, None], "{v}")
+        }
+        assert_eq!(
+            read(&[line("Sky 4-4-2", 210), line("Sky 4-2-3-1", 230)]),
+            [None, None]
+        );
     }
     #[test]
     fn preserves_short_date() {

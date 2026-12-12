@@ -154,3 +154,44 @@ test('Search and appearances distinguish unmatched, unused and played', () => {
   assert.deepEqual(list.map(p=>p.appearances),[0,1,null])
   assert.equal(list[0].search,A.fold('가'))
 })
+
+test('Goals near a tactical change stay unattributed and totals reconcile on both sides',()=>{
+  const f=fixture(3,1)
+  const first={name:'4-3-3'},second={name:'3-4-1-2'}
+  f.goals=[{side:0,minute:16},{side:1,minute:46},{side:0,minute:80}]
+  f.formations=[null,{opening:first,closing:second,reconciled:true,changes:[
+    {minute:45,added:1,shape:second},{minute:64,shape:first},{minute:72,shape:second}
+  ]}]
+  const before=JSON.stringify(f)
+  const result=A.phases(f,1)
+  assert.ok(result.valid)
+  assert.deepEqual(result.unassigned,[f.goals[1]])
+  assert.deepEqual(result.rows.map(r=>r.score),[[1,0],[0,0],[0,0],[1,0]])
+  assert.equal(JSON.stringify(f),before)
+  assert.equal(A.phases(f,0).valid,false)
+  f.formations[1].changes[1].minute=null
+  assert.equal(A.phases(f,1).valid,false)
+  f.formations[1].changes[1].minute=30
+  assert.equal(A.phases(f,1).valid,false)
+  f.formations[1].changes[1].minute=60
+  f.sides[0].score=0
+  assert.equal(A.phases(f,1).valid,false)
+  assert.deepEqual(A.phases(fixture(1),0).rows,[])
+})
+
+test('Interval shots need fresh cumulative pairs, possession is a snapshot',()=>{
+  const p=(time,score,shots)=>({observed_unix_ms:time,score,metrics:{shots,possession:[55,45]}})
+  const r={last_seen_unix_ms:4,score:[2,1],shots:{values:[10,7],observed_unix_ms:3},
+    formations:[[],[p(1,[0,1],[2,4]),p(2,[1,1],[8,6])]]}
+  const [a,b]=A.observedPhases(r,1)
+  assert.deepEqual(a.goals,[1,0])
+  assert.deepEqual(a.shots,[6,2])
+  assert.deepEqual(a.possession,[55,45])
+  assert.equal(a.target,null)
+  assert.equal(b.shots,null)
+  r.shots.observed_unix_ms=4
+  assert.deepEqual(A.observedPhases(r,1)[1].shots,[2,1])
+  r.shots.values=[0,1]
+  assert.equal(A.observedPhases(r,1)[1].shots,null)
+  assert.deepEqual(A.observedPhases(r,0),[])
+})

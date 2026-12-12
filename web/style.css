@@ -436,6 +436,76 @@ th button{width:100%;min-height:34px}
  .metric-head{padding-left:47px}
  .metric-group h4{flex-direction:column;justify-content:center}
 }
+/* Compare the chosen side's formation at two points in the match. */
+#seeTactics,#showClosing,.position-log summary,.position-log button{color:var(--accent);min-height:34px;font-weight:600}
+#seeTactics{margin-left:auto;display:inline-flex;align-items:center;gap:4px}
+#showClosing{display:block;margin-left:auto;font-size:13px}
+#seeTactics:hover,#showClosing:hover,.position-log button:hover{text-decoration:underline}
+.team-switch{display:flex;gap:8px;margin-block:16px}
+.team-switch button{min-height:38px;display:flex;flex-wrap:wrap;align-items:center;gap:3px 9px;padding:6px 13px;border-radius:5px;border:1px solid var(--edge);font-weight:650}
+.team-switch small{font-weight:450}
+.team-switch button[aria-pressed=true]{background:var(--selected);color:var(--accent);border-color:currentColor}
+.team-switch button:hover,.phase-list button:hover,.position-log summary:hover{background:var(--hover)}
+.tactics-body{display:grid;grid-template-columns:minmax(310px,43%) minmax(0,1fr);gap:clamp(16px,2.1vw,34px)}
+.fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.shape-field{margin:0;min-width:0}
+.shape-field figcaption,.phase-list h3{display:flex;gap:6px;flex-wrap:wrap;justify-content:space-between;align-items:center;min-height:36px;margin-bottom:6px}
+.shape-field figcaption span,.phase-list h3 small{color:var(--muted);font-weight:500;font-size:13px}
+.shape-field figcaption b{font-size:19px;letter-spacing:.01em}
+.shape-field svg{display:block;background:var(--pitch);width:100%}
+.shape-field .outfield{fill:currentColor}
+.shape-field .keeper{fill:var(--focus)}
+.shape-field text{text-anchor:middle;fill:var(--base);font-size:8.7px;font-weight:750}
+.shape-field.missing{display:grid;place-items:center;text-align:center;background:var(--side);color:var(--muted);margin-top:42px;font-size:13px}
+.phase{display:grid;align-items:center;grid-template-columns:minmax(106px,1fr) minmax(100px,1fr);padding:10px 12px;gap:3px 8px;width:100%;border-bottom:1px solid var(--border);font-size:13px}
+.verified .phase{grid-template-columns:minmax(112px,1.22fr) minmax(88px,1fr) minmax(82px,.84fr)}
+.phase>span:nth-child(2){display:flex;align-items:baseline;gap:6px;flex-wrap:wrap}
+.phase b,.phase strong{font-size:15px}
+.phase .preset{grid-column:1/-1}
+.phase strong,.phase-head>span:last-child:not(:nth-child(2)){text-align:right}
+.phase-head{font-size:12px;background:var(--field);padding-block:8px}
+button.phase .phase-time{color:var(--home);text-decoration:underline;text-underline-offset:4px}
+button.phase[aria-pressed=true]{background:var(--selected)}
+button.phase[aria-pressed=true] b{color:var(--accent)}
+.hint-link,.uncertain{font-size:12.5px;color:var(--muted)}
+.uncertain{color:var(--focus)}
+.position-log{margin-top:16px;border-top:1px solid var(--border)}
+.position-log summary{padding:11px 0}
+.position-log .line{padding-block:3px}
+.position-log button{color:var(--text)}
+#observation{max-width:100%;margin:6px 0 12px}
+#shapeObservations h3{font-size:14px;margin:14px 0 6px}
+#shapeObservations h3 small{margin-left:8px;font-weight:500}
+#shapeObservations td,#shapeObservations th{padding-block:8px}
+#shapeObservations .scroll{max-height:230px}
+#homeShape,#awayShape{color:var(--text)}
+.compact .team-switch{margin:9px 0}
+@media(max-width:1060px){
+ .tactics-body{grid-template-columns:1fr;gap:10px}
+ .fields{max-width:480px;margin-inline:auto}
+ .shape-field svg{height:175px}
+ .shape-field figcaption{min-height:28px}
+ .phase-list{order:-1}
+ .phase{padding-block:7px}
+}
+@media(max-width:600px){
+ .shape-field svg{height:auto}
+ .team-switch{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+ .team-switch button{padding:5px 8px;font-size:13px}
+ .team-switch small{font-size:12px}
+ .phase,.verified .phase{grid-template-columns:1fr 1fr auto;gap:4px;padding-inline:5px;font-size:12px}
+ .phase b,.phase strong{font-size:14px}
+ .phase-head>span:last-child:not(:nth-child(2)){max-width:70px}
+ .phase>span:nth-child(2){display:grid;gap:0}
+ .shape-field figcaption b{font-size:15px}
+ .shape-field figcaption span{font-size:12px}
+ .tabs{gap:0 9px}
+ #homeShape,#awayShape{font-size:11px}
+}
+@media(max-width:420px){
+ .tabs{gap:0 5px}
+ .tabs button{font-size:11.5px}
+}
 @media(prefers-reduced-motion:reduce){*,*::after{animation:none!important;transition:none!important}}
 @media(forced-colors:active){
  :focus-visible{outline-color:Highlight}

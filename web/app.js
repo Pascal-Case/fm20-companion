@@ -34,6 +34,7 @@ const A=MatchAnalysis
 const {team,opponent}=A
 const filters={league:'',venue:'',limit:10}
 let squad=null, save=null, games=[], roster=[], statusData=null, trends={}, offline=false
+let observedHistory=[], observationModel=''
 let page='match', detail='numbers', focusPlayer='', query='', group='', order='ca', ascending=false
 let view=A.scope([],filters), notice='', previousMatch=null, showGoals=false
 let rosterContext=null, selectedRow=null, composing=false, deferred=null
@@ -93,6 +94,8 @@ function rememberMatch(){
  previousMatch={
   key:view.fixture && A.key(view.fixture), first:view.list[0] && A.key(view.list[0]),
   pinned:view.pinned,filters:{...filters},detail,control:currentControl(),
+  shapeSide:panel.querySelector('.tactics-body')?.dataset.shapeSide,
+  stage:panel.querySelector('.tactics-body')?.dataset.stage,
   top:list.scrollTop,left:list.scrollLeft,detailTop:panel.scrollTop,windowTop:window.scrollY,
   statsLeft:panel.querySelector('.scroll')?.scrollLeft||0,
   expanded:[...panel.querySelectorAll('details[open]')].map(d=>d.dataset.metric)
@@ -121,6 +124,8 @@ function receive(v){
    $('table').scrollTop=offset[0];$('table').scrollLeft=offset[1];$('player').scrollTop=offset[2]
   }else if(page==='match')render()
   if(active && active!=='#query')focusControl(document.querySelector(active)||$('profileName')||$('query')||$('latest'))
+ }else if(v.observed_history){
+  observedHistory=v.observed_history
  }else if(v.trends){
   if(deferred)deferred.trends=v.trends
   trends=v.trends
@@ -186,6 +191,7 @@ function matches(){
  matchDetail()
  const old=previousMatch
  if(old && view.fixture && old.key===A.key(view.fixture)){
+  if(detail==='tactics' && old.detail===detail && old.shapeSide!=null)tactics(view.fixture,Number(old.shapeSide),Number(old.stage))
   for(const row of document.querySelectorAll('details[data-metric]'))row.open=old.expanded.includes(row.dataset.metric)
   $('detail').scrollTop=old.detailTop
   const stats=$('detail').querySelector('.scroll')
@@ -231,7 +237,7 @@ function matchDetail(){
  <div class="fixture">${esc(f.competition)}<span>${fmtDate(f.date)}</span></div>
  <div class="scores">${crest(f.sides[0],0)}<div class="final"><div>${score(f)}</div><small>경기 종료</small></div>${crest(f.sides[1],1)}</div>
  ${f.goals.length?`<div id="scorers" class="scorers${showGoals?' expanded':''}">${strikes.join('')}</div>`:''}</div>`
- const tabs=[['numbers','주요 지표'],['duel','양 팀 비교'],['lineup','선수 기록'],['form','최근 흐름']]
+ const tabs=[['numbers','주요 지표'],['duel','양 팀 비교'],['tactics','전술'],['lineup','선수 기록'],['form','최근 흐름']]
  $('detail').insertAdjacentHTML('beforeend',`
  <div class="tabs">${tabs.map(([id,label])=>`<button data-detail="${id}" aria-pressed="${detail===id}">${label}</button>`).join('')}
  ${f.goals.length?`<button id="toggleGoals" aria-expanded="${showGoals}" aria-controls="scorers">득점자</button>`:''}
@@ -241,6 +247,7 @@ function matchDetail(){
  <div id="sheet"></div>`)
  if(detail==='numbers')numbers(f)
  if(detail==='duel')duel(f)
+ if(detail==='tactics')tactics(f)
  if(detail==='lineup')lineup(f)
  if(detail==='form')form(f)
 }
@@ -305,14 +312,85 @@ function duel(f){
  const stats=[['슈팅',x=>x.shots],['유효 슈팅',x=>x.on_target],['유효 슈팅률',x=>ratio(x.on_target,x.shots),true],['패스 시도',x=>x.passes],['패스 성공',x=>x.completed],['패스 성공률',x=>ratio(x.completed,x.passes),true]]
  $('sheet').innerHTML=`<div class="vs"><span>${esc(h.name)}</span><span>${esc(a.name)}</span></div>
  ${stats.map(([name,fn,p])=>compare(name,fn(h),fn(a),p)).join('')}
- <div class="footnote"><span>저장된 전술</span> ${esc(f.tactics[0]||'미확인')}<small>경기 중 변경 시점 미확인</small></div>`
+ <div class="footnote"><span>저장된 전술</span> ${esc(f.tactics?.[0]||'미확인')}<button id="seeTactics">배치와 변경 기록 보기 ${arrow}</button></div>`
 }
+const atMinute=x=>x.minute==null?'시각 미확인':x.minute===0?'킥오프':`약 ${x.minute}${x.added?'+'+x.added:''}′`
+const pair=(a,unit='')=>a?`${a[0]}${unit} – ${a[1]}${unit}`:'—'
+function roles(a){
+ if(!a?.played)return '—'
+ const start=a.starting_role|| (a.on_minute?`${a.on_minute}′ 투입`:'—')
+ const last=a.off_minute?`${a.off_minute}′ 교체 아웃`:a.last_role
+ return esc(last && last!==start?`${start} → ${last}`:start)
+}
+function formationPitch(shape,title,side){
+ if(!shape)return `<div class="shape-field missing">${esc(title)} · 배치 미확인</div>`
+ const groups=[['DL','DC','DR'],['WBL','DM','WBR'],['ML','MC','MR'],['AML','AMC','AMR'],['ST']]
+ const dot=(x,y,role)=>`<g transform="translate(${x} ${y})"><circle r="11"/><text y="3">${esc(role)}</text></g>`
+ const rows=groups.map((names,i)=>{
+  const line=names.flatMap(name=>shape.roles.filter(role=>name===role))
+  const central=line.filter(role=>!/[LR]$/.test(role)).length
+  let offset=0
+  return line.map(role=>{
+   const x=role.endsWith('L')?20:role.endsWith('R')?172:96+(offset++-(central-1)/2)*34
+   return dot(x,159-i*32,role)
+  }).join('')
+ }).join('')
+ return `<figure class="shape-field c${side}">
+ <figcaption><span>${esc(title)}</span><b>${esc(shape.name)}</b></figcaption>
+ <svg viewBox="0 0 192 210" role="img" aria-label="${esc(title)} ${esc(shape.name)} · GK ${esc(shape.roles.join(' '))}">
+ <g stroke="currentColor" stroke-opacity=".32" fill="none">
+ <rect x="3" y="3" width="186" height="204"/><circle cx="96" cy="105" r="22"/>
+ <path d="M3 105h186M48 3v41h96V3M70 3v16h52V3M48 207v-41h96v41M70 207v-16h52v16"/>
+ </g><g class="outfield">${rows}</g><g class="keeper">${dot(96,191,'GK')}</g></svg></figure>`
+}
+function tactics(f,side=f.us,chosen=-1){
+ const t=f.formations?.[side]
+ const {rows,valid,unassigned}=A.phases(f,side)
+ const before=t?.opening,after=t?.closing
+ const buttons=f.sides.map((s,i)=>`<button id="shapeSide${i}" data-side="${i}" aria-pressed="${side===i}">${esc(s.name)} <small>${i?'원정':'홈'}${i===f.us?' · 내 팀':''}</small></button>`).join('')
+ const switcher=`<div class="team-switch" role="group" aria-label="전술 분석 팀">${buttons}</div>`
+ if(!before){
+  $('sheet').innerHTML=switcher+empty('선발 배치를 확인하지 못했습니다. Windows 앱에서 세이브 분석을 마친 뒤 다시 확인하세요.')
+  return
+ }
+ const current=rows[chosen]
+ const fields=`<div class="fields">${formationPitch(before,'선발',side)}
+ ${formationPitch(current?.shape||after,current?atMinute(current):'마지막',side)}</div>`
+ const goalSummary=unassigned.length?`<p class="uncertain">변경 전후 순서 미확인 · ${unassigned.map(g=>`${g.minute}${g.added?'+'+g.added:''}′ ${esc(f.sides[g.side].name)}`).join(', ')}</p>`:''
+ const timeline=rows.map((x,i)=>{
+  const y=rows[i+1]
+  const start=atMinute(x)
+  const end=valid?(y?atMinute(y):'종료'):''
+  const changed=rows[i-1]?.shape.name===x.shape.name
+  const label=changed?'위치 조정':i?'배치 변경':'선발'
+  const cell=`<span class="phase-time">${start}${end?` – ${end}`:''}</span>
+  <span><b>${esc(x.shape.name)}</b><small>${label}</small></span>${valid?`<strong>${pair(x.score)}</strong>`:''}
+  ${x.tactic?`<small class="preset">${esc(x.tactic)}</small>`:''}`
+  return i?`<button class="phase" id="phase${i}" data-phase="${i}" aria-pressed="${chosen===i}">${cell}</button>`:`<div class="phase">${cell}</div>`
+ }).join('')
+ const summary=!after?'마지막 배치는 확인할 수 없습니다. 인원수나 위치 기록이 불완전합니다.'
+  :valid?'변경 시각은 추정치입니다. 변경 전후 1분 이내의 득점은 구간에서 제외합니다.'
+  :rows.length>1?'변경 시각이나 마지막 배치를 대조할 수 없어 구간별 득실을 보류했습니다.'
+  :before.name!==after.name||before.roles.join()!==after.roles.join()?'선발과 마지막 배치가 다릅니다. 변경 시점은 저장 기록에서 확인되지 않습니다.'
+  :'선발과 마지막 대형이 같습니다. 두 시점 사이의 변경 여부는 확인되지 않습니다.'
+ $('sheet').innerHTML=`${switcher}<div class="tactics-body" data-shape-side="${side}" data-stage="${chosen}">
+ <div>${fields}${current?'<button id="showClosing">마지막 배치 보기</button>':''}</div>
+ <section class="phase-list ${valid?'verified':''}">
+ <h3>전술 변화 <small>세이브 기준</small></h3>
+ <div class="phase phase-head"><span>${valid?'구간':'시점'}</span><span>포메이션</span>${valid?'<span>골 · 홈 – 원정</span>':''}</div>
+ ${timeline}${goalSummary}<p class="muted">${summary}</p>
+ ${rows.length>1?'<p class="hint-link">변경 행을 누르면 해당 시점의 배치를 볼 수 있습니다.</p>':''}</section></div>
+ <p class="muted">골키퍼를 제외하고 수비 · 윙백/수비형 미드필더 · 중원 · 공격형 미드필더 · 공격 순으로 셉니다. 전술 이름과 숫자가 다를 수 있습니다. 구간 슈팅과 점유율은 실시간 탭의 관측 기록에서 확인하세요.</p>
+ ${side===f.us?`<details data-metric="positions" class="position-log"><summary>선수별 위치와 교체 기록</summary>
+ ${f.lineup.filter(a=>a.played).map(a=>`<div class="line"><button data-player="${A.playerKey(a.uid)}">${esc(a.name)}</button><b>${roles(a)}</b></div>`).join('')}</details>`:''}`
+}
+
 function lineup(f){
  const goals=sum(f.lineup.filter(p=>p.played),p=>p.goals)
- $('sheet').innerHTML=`<div class="scroll"><table><thead><tr><th>${esc(team(f).name)}</th><th>출전</th><th>골</th><th>도움</th><th>슈팅</th><th>유효</th><th>패스 성공/시도</th><th>성공률</th><th>체/경</th></tr></thead>
+ $('sheet').innerHTML=`<div class="scroll"><table><thead><tr><th>${esc(team(f).name)}</th><th>출전</th><th>골</th><th>도움</th><th>슈팅</th><th>유효</th><th>패스 성공/시도</th><th>성공률</th><th>체/경</th><th>위치 · 교체</th></tr></thead>
  <tbody>${f.lineup.map(p=>`<tr><td><button data-player="${A.playerKey(p.uid)}">${esc(p.name)}</button></td><td>${position(p)}</td>
  ${[p.goals,p.assists,p.shots,p.on_target,`${p.completed} / ${p.passes}`,pct(ratio(p.completed,p.passes))].map(v=>`<td>${p.played?num(v):'—'}</td>`).join('')}
- <td>${pct(p.condition)}</td></tr>`).join('')}</tbody></table></div>
+ <td>${pct(p.condition)}</td><td>${roles(p)}</td></tr>`).join('')}</tbody></table></div>
  ${goals===team(f).score?'':`<p class="comparison">팀 득점 ${team(f).score}골 · 선수 득점 합계 ${goals}골. 차이는 개인 기록에 배정하지 않았습니다.</p>`}
  <p class="muted">체/경은 해당 경기 기록에 남은 수치입니다. 이름을 누르면 당시 출전 기록을 확인할 수 있습니다.</p>`
 }
@@ -439,7 +517,7 @@ function infoPlayer(){
  const back=f?`<button id="backMatch">${arrow}선택 경기로 돌아가기</button>`:''
  const selected=f?`<section class="appearance">
  <h3>${esc(opponent(f).name)} <small>${fmtDate(f.date)} · ${versus(f)}</small></h3>
- ${line('출전',position(a))}${stats}${a?line('당시 체/경',pct(a.condition)):''}</section>`:''
+ ${line('출전',position(a))}${a?.played?line('위치 · 교체',roles(a)):''}${stats}${a?line('당시 체/경',pct(a.condition)):''}</section>`:''
  $('player').innerHTML=`<div class="bio"><h2 id="profileName" tabindex="-1">${esc(p.name)}</h2><p>${label}</p>
  ${rosterContext?'':ability}</div>
  <div class="profile">${rosterContext?back:'<button id="backList">'+arrow+'선수 목록으로 돌아가기</button>'}
@@ -464,22 +542,75 @@ function infoPlayer(){
 }
 
 const liveStats=[['shots','슈팅'],['on_target','유효 슈팅'],['possession','점유율']]
+function observationOptions(current){
+ const options=$('observation')
+ const records=observedHistory.filter(o=>o.first_seen_unix_ms!==current?.first_seen_unix_ms)
+ const signature=records.map(o=>o.first_seen_unix_ms).join(',')
+ options.hidden=!records.length
+ if(options.dataset.ids!==signature){
+  options.dataset.ids=signature
+  const selected=options.value
+  options.innerHTML='<option value="">최근 전광판</option>'+records.map(o=>`<option value="${esc(o.first_seen_unix_ms)}">${ts(o.first_seen_unix_ms)} · ${esc(o.home)} – ${esc(o.away)}</option>`).join('')
+  if(records.some(o=>String(o.first_seen_unix_ms)===selected))options.value=selected
+ }
+ return records.find(o=>String(o.first_seen_unix_ms)===options.value)
+}
+function observationRows(o){
+ const header=['첫 관측','포메이션','골','슈팅','유효','점유율']
+ const body=(o.formations||[]).map((points,side)=>{
+  if(!points.length)return ''
+  const rows=A.observedPhases(o,side).map(({point,until,goals,shots,target,possession})=>`<tr>
+   <td>${esc(point.clock)}<small> → ${esc(until||'최근')}</small></td><td><b>${esc(point.name)}</b></td>
+   <td>${pair(goals)}</td><td>${pair(shots)}</td><td>${pair(target)}</td><td>${pair(possession,'%')}</td></tr>`).join('')
+  return `<h3>${esc(side?o.away:o.home)} <small>${side?'원정':'홈'}</small></h3>
+   <div class="scroll" data-observed-side="${side}"><table><thead><tr>${header.map(k=>`<th>${k}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`
+ }).join('')
+ return body?`<h2>포메이션 관측 <small>홈 – 원정</small></h2>${body}
+ <p class="muted">팀과 배치가 연속으로 보인 첫 시각입니다. 실제 변경은 더 일렀을 수 있습니다. 골·슈팅·유효 슈팅은 관측 사이의 증가량, 점유율은 첫 관측 시점의 화면 값입니다. 경계에서 확인할 수 없는 값은 —로 표시합니다.</p>`
+ :'<p class="muted">전광판과 함께 팀 이름과 포메이션이 두 번 연속 보이면 기록합니다. 화면에 표시되지 않은 변경은 저장 후 전술 탭에서 확인하세요.</p>'
+}
+function updateObservations(o){
+ const pane=$('shapeObservations')
+ const last=o.formations?.map(points=>points.at(-1))||[]
+ for(const [i,id] of ['homeShape','awayShape'].entries()){
+  const x=last[i]
+  write($(id),x?`${x.name} · ${x.clock} 관측`:'배치 미확인')
+ }
+ const model=JSON.stringify([o.first_seen_unix_ms,last])
+ if(model!==observationModel){
+  observationModel=model
+  // Preserve the table while only the clock and counters advance.
+  const offsets=[...pane.querySelectorAll('.scroll')].map(x=>x.scrollLeft)
+  pane.innerHTML=observationRows(o)
+  pane.querySelectorAll('.scroll').forEach((x,i)=>x.scrollLeft=offsets[i]||0)
+ }else{
+  for(const box of pane.querySelectorAll('[data-observed-side]')){
+   const last=A.observedPhases(o,Number(box.dataset.observedSide)).at(-1)
+   const row=box.querySelector('tbody tr:last-child')
+   write(row.querySelector('small'),' → '+(last.until||'최근'))
+   for(const [i,key] of ['goals','shots','target'].entries())write(row.cells[2+i],pair(last[key]))
+  }
+ }
+}
 function live(){
+ observationModel=''
  $('page').innerHTML=`<section class="live-wrap">
  <h1>실시간 <span id="connectionLabel"></span></h1>
+ <select id="observation" aria-label="포메이션 관측 기록" hidden></select>
  <p id="liveHint" class="hint"></p>
  <div id="observed" hidden>
- <h2>최근 전광판 <small id="lastSeen"></small></h2>
- <div class="board">${pitch}<div class="scores"><div class="club">${iconShirt(0)}<h3 id="home"></h3></div>
+ <h2><span id="boardHeading">최근 전광판</span> <small id="lastSeen"></small></h2>
+ <div class="board">${pitch}<div class="scores"><div class="club">${iconShirt(0)}<div><h3 id="home"></h3><small id="homeShape"></small></div></div>
  <div class="final"><div id="liveScore"></div><small id="clock"></small></div>
- <div class="club">${iconShirt(1)}<h3 id="away"></h3></div></div></div>
+ <div class="club">${iconShirt(1)}<div><h3 id="away"></h3><small id="awayShape"></small></div></div></div></div>
  <div class="measures">${liveStats.map(([key,label])=>`<div id="${key}">${compare(label,null,null)}<small></small></div>`).join('')}</div>
+ <section id="shapeObservations"></section>
  <h2>점수 변화 관측</h2><div id="changes"></div>
  <p class="muted">점수는 화면에서 읽은 잠정값입니다. 경기 분석은 세이브에서 확인한 기록을 사용합니다.</p>
  </div></section>`
 }
 function updateLive(c){
- const r=statusData,o=r?.observed
+ const r=statusData,archive=observationOptions(r?.observed),o=archive||r?.observed
  write($('connectionLabel'),`${c.label} · ${c.board}`)
  const message=offline?'실시간 기록은 Windows 앱에서 확인하세요.'
   :c.stale?'새 화면을 기다리고 있습니다. 마지막으로 확인한 기록을 표시합니다.'
@@ -487,10 +618,12 @@ function updateLive(c){
   :!c.online?r?.status||'FM 창을 확인하고 있습니다.'
   :!r.screen?.board?'전광판이 보이면 경기 기록을 이어갑니다.'
   :c.board==='기록 보류'?'다시 보기 등 확인이 필요한 장면은 기록에서 제외합니다.':'화면에서 전광판을 읽고 있습니다.'
- write($('liveHint'),message)
+ write($('liveHint'),archive?'보관된 화면 관측 기록입니다. 최근 전광판을 선택하면 현재 수집 화면으로 돌아갑니다.':message)
+ write($('boardHeading'),archive?'보관한 전광판':'최근 전광판')
  const hidden=offline||!o
  if($('observed').hidden!==hidden)$('observed').hidden=hidden
  if(hidden)return
+ updateObservations(o)
  write($('lastSeen'),ts(o.last_seen_unix_ms))
  write($('home'),o.home)
  write($('away'),o.away)
@@ -661,6 +794,19 @@ document.addEventListener('click',e=>{
   return focusControl($('latest'))
  }
  if(d.match)return b.classList.contains('game')?chooseGame(b):jump(d.match)
+ if(b.id==='seeTactics'){
+  document.querySelector('[data-detail=tactics]').click()
+  return
+ }
+ if(d.side!=null || d.phase || b.id==='showClosing'){
+  const side=Number(d.side??document.querySelector('.tactics-body').dataset.shapeSide)
+  const playersOpen=document.querySelector('.position-log')?.open
+  tactics(view.fixture,side,d.phase?Number(d.phase):-1)
+  if(playersOpen && document.querySelector('.position-log'))document.querySelector('.position-log').open=true
+  focusControl($(b.id)||$('shapeSide'+side))
+  if(d.phase && e.detail && innerWidth<=1060)document.querySelector('.fields')?.scrollIntoView({block:'nearest'})
+  return
+ }
  if(d.detail){
   detail=d.detail
   matchDetail()
@@ -709,6 +855,7 @@ document.addEventListener('change',e=>{
   changeRange()
   focusControl($(id))
  }
+ if(id==='observation')updateLive(A.connection(statusData,offline))
  if(id==='group'){group=e.target.value;playerTable()}
 })
 document.addEventListener('input',e=>{

@@ -3,6 +3,7 @@ mod board;
 mod capture;
 mod dashboard;
 mod fixtures;
+mod formation;
 mod history;
 mod live;
 mod matches;
@@ -60,6 +61,7 @@ struct Update {
     reading: Reading,
     table: Option<(squad::Squad, Option<savegame::Snapshot>)>,
     trends: Option<history::Trends>,
+    observed_history: Option<Vec<matches::Record>>,
 }
 
 fn documents() -> Result<PathBuf> {
@@ -124,11 +126,11 @@ fn empty_reading(
         history_error: None,
     }
 }
-fn read(reader: &mut Option<capture::Reader>) -> Result<capture::Frame> {
+fn read(reader: &mut Option<capture::Reader>, confirm: bool) -> Result<capture::Frame> {
     if reader.is_none() {
         *reader = Some(capture::Reader::new()?);
     }
-    let f = reader.as_mut().unwrap().read()?;
+    let f = reader.as_mut().unwrap().read(confirm)?;
     anyhow::ensure!(
         f.board.is_some() || !f.lines.is_empty(),
         "읽을 수 있는 글자가 없습니다"
@@ -142,6 +144,7 @@ fn collect(dir: &Path, tx: mpsc::Sender<Update>, once: bool, stop: &AtomicBool) 
     let mut book = matches::Book::open(dir);
     let mut db = history::History::open(dir);
     let mut synced = 0;
+    let mut sent_observations = None;
     let mut retry_db = 0;
     let mut db_error = None;
     let mut reader = None;
@@ -175,6 +178,7 @@ fn collect(dir: &Path, tx: mpsc::Sender<Update>, once: bool, stop: &AtomicBool) 
                     reading: initial,
                     table: Some((squad.clone(), src.snapshot.clone())),
                     trends: None,
+                    observed_history: None,
                 })
                 .is_err()
             {
@@ -182,7 +186,7 @@ fn collect(dir: &Path, tx: mpsc::Sender<Update>, once: bool, stop: &AtomicBool) 
             }
         }
         let mut r = empty_reading("waiting", "FM2020 실행 대기 중", last, &src, &book);
-        match read(&mut reader) {
+        match read(&mut reader, book.needs_confirmation(now())) {
             Ok(f) => {
                 let ms = now();
                 last = Some(ms);
@@ -213,6 +217,7 @@ fn collect(dir: &Path, tx: mpsc::Sender<Update>, once: bool, stop: &AtomicBool) 
             }
             Err(e) => {
                 reader = None;
+                book.interrupt();
                 r.status = e.to_string();
                 r.state = if r.status.contains("최소화") {
                     "paused"
@@ -232,6 +237,7 @@ fn collect(dir: &Path, tx: mpsc::Sender<Update>, once: bool, stop: &AtomicBool) 
             r.sources = src.state.clone();
         }
         let mut trends = None;
+        let mut observed_history = None;
         if now() >= retry_db && (dirty || synced != src.revision) {
             let result = (|| -> Result<()> {
                 if db.is_err() {
@@ -245,6 +251,11 @@ fn collect(dir: &Path, tx: mpsc::Sender<Update>, once: bool, stop: &AtomicBool) 
                 }
                 if let Some(m) = &book.latest {
                     store.observe(m)?;
+                }
+                let current = book.latest.as_ref().map_or(0, |r| r.first_seen_unix_ms);
+                if sent_observations != Some(current) {
+                    observed_history = Some(store.recent_formations()?);
+                    sent_observations = Some(current);
                 }
                 synced = src.revision;
                 Ok(())
@@ -287,6 +298,7 @@ fn collect(dir: &Path, tx: mpsc::Sender<Update>, once: bool, stop: &AtomicBool) 
                 reading: r,
                 table,
                 trends,
+                observed_history,
             })
             .is_err()
             || once

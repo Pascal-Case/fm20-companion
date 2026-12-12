@@ -1,4 +1,7 @@
-use crate::{live::Live, save};
+use crate::{
+    live::{Live, Metrics},
+    save,
+};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use std::{fs, path::Path};
@@ -16,6 +19,15 @@ pub struct Metric {
     pub values: [u16; 2],
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FormationPoint {
+    pub observed_unix_ms: u64,
+    pub clock: String,
+    pub name: String,
+    pub score: [u8; 2],
+    pub metrics: Metrics,
+}
+
 #[derive(Default, Serialize, Deserialize, Clone)]
 pub struct Record {
     pub first_seen_unix_ms: u64,
@@ -28,6 +40,8 @@ pub struct Record {
     pub clock: Option<String>,
     pub score: [u8; 2],
     pub score_changes: Vec<Change>,
+    #[serde(default)]
+    pub formations: [Vec<FormationPoint>; 2],
     pub shots: Option<Metric>,
     pub on_target: Option<Metric>,
     pub possession: Option<Metric>,
@@ -53,11 +67,14 @@ impl Record {
         )
     }
 }
+const CONFIRM_MS: u64 = 5000;
+
 #[derive(Default)]
 pub struct Book {
     pub latest: Option<Record>,
     date_hint: Option<String>,
     separated: bool,
+    pending: [Option<FormationPoint>; 2],
 }
 impl Book {
     pub fn open(dir: &Path) -> Self {
@@ -69,7 +86,18 @@ impl Book {
             ..Self::default()
         }
     }
+    pub fn needs_confirmation(&self, ms: u64) -> bool {
+        self.pending
+            .iter()
+            .flatten()
+            .any(|point| ms.saturating_sub(point.observed_unix_ms) <= CONFIRM_MS)
+    }
+    pub fn interrupt(&mut self) {
+        self.pending = [None, None];
+    }
     pub fn observe(&mut self, s: &Live, ms: u64) -> bool {
+        // A rejected or unrelated frame also breaks a pending confirmation.
+        let prior = std::mem::take(&mut self.pending);
         if s.board.is_none() {
             if matches!(s.kind, "pre_match" | "schedule") {
                 self.separated = true;
@@ -114,6 +142,35 @@ impl Book {
         }
         if r.result_confirmed && score == r.score && s.metrics == Default::default() {
             return false;
+        }
+        if matches!(s.kind, "playing" | "extra_time" | "paused")
+            && let Some(clock) = b.clock.as_ref().filter(|v| seconds(v).is_some())
+        {
+            for (side, previous) in prior.into_iter().enumerate() {
+                let Some(name) = &s.formations[side] else {
+                    continue;
+                };
+                let points = &mut r.formations[side];
+                if points.last().is_some_and(|p| p.name == *name) || points.len() >= 128 {
+                    continue;
+                }
+                if let Some(first) = previous.filter(|p| {
+                    !new_game
+                        && p.name == *name
+                        && ms > p.observed_unix_ms
+                        && ms - p.observed_unix_ms <= CONFIRM_MS
+                }) {
+                    points.push(first);
+                } else {
+                    self.pending[side] = Some(FormationPoint {
+                        name: name.clone(),
+                        clock: clock.clone(),
+                        score,
+                        observed_unix_ms: ms,
+                        metrics: s.metrics.clone(),
+                    });
+                }
+            }
         }
         if r.score_changes.is_empty() || r.score != score {
             r.score_changes.push(Change {
@@ -202,6 +259,39 @@ mod tests {
         assert_eq!(r.score_changes.len(), 3);
         assert_eq!(r.score, [1, 1]);
         assert!(r.result_confirmed);
+    }
+    #[test]
+    fn confirms_first_frame_of_changes_and_ignores_replay_gaps_and_other_matches() {
+        let mut book = Book::default();
+        let mut feed = |ms, time: &str, kind, shape: &str, club: &str| {
+            let mut frame = scene(time, 1, 0, kind);
+            frame.board.as_mut().unwrap().home = club.into();
+            frame.formations = [Some(shape.to_string()), Some("4-4-2".into())];
+            if ms == 10 {
+                frame.metrics.shots = Some([3, 2]);
+            }
+            book.observe(&frame, ms);
+            book.latest.clone().unwrap()
+        };
+        feed(10, "15:10", "playing", "4-3-3", "A");
+        let first = feed(1200, "15:22", "playing", "4-3-3", "A");
+        assert_eq!(first.formations[0][0].clock, "15:10");
+        assert_eq!(first.formations[0][0].metrics.shots, Some([3, 2]));
+        feed(2500, "16:00", "playing", "3-4-3", "A");
+        feed(3000, "15:30", "replay", "3-4-3", "A");
+        feed(4200, "16:05", "playing", "3-4-3", "A");
+        feed(5000, "15:50", "playing", "3-4-3", "A");
+        feed(6000, "16:40", "playing", "3-4-3", "A");
+        let gap = feed(13000, "18:40", "playing", "3-4-3", "A");
+        assert_eq!(gap.formations[0].len(), 1);
+        let end = feed(14000, "18:45", "playing", "3-4-3", "A");
+        assert_eq!(end.formations[0].len(), 2);
+        assert_eq!(end.formations[1].len(), 1);
+        assert!(end.formations[0][1].metrics.shots.is_none());
+        assert!(feed(15000, "00:10", "playing", "3-4-3", "B").formations[0].is_empty());
+        let mut legacy = serde_json::to_value(end).unwrap();
+        legacy.as_object_mut().unwrap().remove("formations");
+        assert!(serde_json::from_value::<Record>(legacy).unwrap().formations[0].is_empty());
     }
     #[test]
     fn cancellation_and_stats_keep_independent_times() {

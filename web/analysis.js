@@ -137,7 +137,51 @@ const MatchAnalysis = (() => {
     return roster
   }
 
-  return {team, opponent, key, playerKey, scope, metrics, compare, players, scoreline, connection, fold}
+  function phases(f,side){
+    const timeline=f.formations?.[side]
+    const rows=[],unassigned=[]
+    if(!timeline?.opening)return {rows,unassigned,valid:false}
+    rows.push({minute:0,shape:timeline.opening,tactic:side===f.us?f.tactics?.[0]:null})
+    const changes=timeline.changes||[]
+    rows.push(...changes.map(x=>({...x})))
+    const rank=x=>x.minute*100+(x.added||0)
+    const valid=!!timeline.reconciled && !!changes.length &&
+      timeline.closing?.name===rows.at(-1).shape.name &&
+      f.goals.every(g=>Number.isInteger(g.minute) && g.minute>=0 && (g.side===0 || g.side===1)) &&
+      changes.every((x,i)=>Number.isInteger(x.minute) && x.minute>0 && rank(x)>=rank(rows[i])) &&
+      f.sides.every((team,i)=>team.score===f.goals.filter(g=>g.side===i).length)
+    if(!valid)return {rows,unassigned,valid}
+    for(const row of rows)row.score=[0,0]
+    for(const goal of f.goals){
+      // A goal in or next to an estimated transition minute cannot be ordered reliably.
+      if(changes.some(c=>Math.abs(c.minute-goal.minute)<=1)){
+        unassigned.push(goal)
+        continue
+      }
+      const period=rows.findLast(x=>rank(x)<=rank(goal))
+      period.score[goal.side]++
+    }
+    return {rows,unassigned,valid}
+  }
+
+  function observedPhases(record,side){
+    const points=record?.formations?.[side]||[]
+    const end={clock:record?.clock,score:record?.score,observed_unix_ms:record?.last_seen_unix_ms,metrics:{}}
+    for(const key of ['shots','on_target','possession']){
+      const m=record?.[key]
+      if(m && m.observed_unix_ms===end.observed_unix_ms)end.metrics[key]=m.values
+    }
+    const difference=(a,b)=>a && b && b.every((n,i)=>n>=a[i])?b.map((n,i)=>n-a[i]):null
+    return points.map((point,i)=>{
+      const next=points[i+1]||end
+      const elapsed=next.observed_unix_ms>point.observed_unix_ms
+      const diff=k=>elapsed?difference(point.metrics?.[k],next.metrics?.[k]):null
+      return {point,until:next.clock,goals:elapsed?difference(point.score,next.score):null,
+        shots:diff('shots'),target:diff('on_target'),possession:point.metrics?.possession}
+    })
+  }
+
+  return {team, opponent, key, playerKey, scope, metrics, compare, players, scoreline, connection, fold, phases, observedPhases}
 })()
 
 if (typeof module !== 'undefined') module.exports = MatchAnalysis
