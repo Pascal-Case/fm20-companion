@@ -33,6 +33,7 @@ const pitch='<div class="pitch"><svg preserveAspectRatio="xMidYMid slice" viewBo
 const A=MatchAnalysis
 const {team,opponent}=A
 const filters={league:'',venue:'',limit:10}
+let logos={}
 let squad=null, save=null, games=[], roster=[], statusData=null, trends={}, offline=false
 let observedHistory=[], observationModel=''
 let page='match', detail='numbers', focusPlayer='', query='', group='', order='ca', ascending=false
@@ -109,6 +110,7 @@ function receive(v){
   if(composing){deferred=v;return}
   const active=currentControl()
   rememberMatch()
+  logos=v.logos||{}
   squad=v.squad; save=v.save; games=save?.history?.matches||[]; trends=v.trends||{}
   const title=`FM20 Companion · ${save?.history?games.length+'경기':'경기 분석 대기'} · ${squad?.players?.length??0}명`
   if(document.title!==title)document.title=title
@@ -169,6 +171,53 @@ function updateSelection(){
  b.title=view.pinned?'새 경기 수신 시 최신 경기로 이동':'현재 경기를 고정'
 }
 
+const competitionTypes=[
+ [/^(?:잉글랜드 )?프리미어 ?리그$|^(?:English )?Premier League$/i,'프리미어 리그','EPL','premier'],
+ [/^(?:유럽 |UEFA )?챔피언스 ?리그$|^(?:UEFA )?Champions League$/i,'챔피언스 리그','UCL','champions'],
+ [/^(?:잉글랜드 )?FA ?컵$|^(?:English )?FA Cup$/i,'FA컵','FA컵','fa'],
+ [/^(?:잉글랜드 )?리그 ?컵$|^(?:English League|EFL|Carabao) Cup$/i,'리그컵','리그컵','leaguecup'],
+ [/^(?:잉글랜드 )?(?:채리티|커뮤니티) ?[실쉴]드$|^(?:FA )?(?:Charity|Community) Shield$/i,'커뮤니티 실드','실드','shield'],
+ [/^(?:유럽 |UEFA )?[수슈]퍼 ?컵$|^UEFA Super Cup$/i,'UEFA 슈퍼컵','슈퍼컵','super'],
+ [/^친선 ?경기$|^(?:Club )?Friendly$/i,'친선 경기','친선','friendly']
+]
+
+function competitionLabel(name){
+ const item=competitionTypes.find(([pattern])=>pattern.test(name))
+ if(!item)return {full:name,short:name,tone:'other'}
+ return {full:item[1],short:item[2],tone:item[3]}
+}
+
+function badge(group,id,side){
+ const fallback=group==='clubs'?iconShirt(side):''
+ if(!Number.isInteger(id)||!logos[group]?.[id])return fallback
+ const cls=group==='clubs'?'kit club-badge':'competition-mark'
+ return `<img class="${cls}" data-pack="${group}" data-uid="${id}" data-kit="${side??''}" alt="" decoding="async">`
+}
+
+// Assign each source as a property so the (shared) image bytes never go
+// through the HTML templates. Only PNGs from the local report can be used.
+function loadBadges(root){
+ for(const img of root.querySelectorAll('img[data-pack]')){
+  const {pack,uid,kit}=img.dataset
+  img.onerror=()=>{img.outerHTML=pack==='clubs'?iconShirt(Number(kit)):''}
+  img.src='data:image/png;base64,'+logos[pack][uid]
+ }
+}
+
+function fixtureButton(f){
+ const x=opponent(f)
+ const {full,short,tone}=competitionLabel(f.competition)
+ const title=`${x.name} · ${f.competition} · ${versus(f)} · ${f.date}`
+ const spoken=`${title}, ${verdict(f)}, 홈 ${f.sides[0].score} 대 원정 ${f.sides[1].score}`
+ return `<button class="game" data-match="${esc(A.key(f))}" title="${esc(title)}" aria-label="${esc(spoken)}">
+ <span class="rival">${badge('clubs',x.club_uid,1-f.us)}</span>
+ <span class="game-info">
+ <span class="game-top"><span class="opp"><b>${esc(x.name)}</b></span>${score(f)}${outcome(f)}</span>
+ <small class="game-meta"><span class="competition" data-tone="${tone}"><span>${esc(full)}</span><span>${esc(short)}</span></span>
+ <span class="ground">${versus(f)}</span><time>${fmtDate(f.date)}</time></small>
+ </span></button>`
+}
+
 function matches(){
  const list=view.list
  const competitions=[...new Set(games.map(f=>f.competition))]
@@ -182,11 +231,10 @@ function matches(){
  <div class="scope-tools">
  <select id="venue" aria-label="우리 팀 경기 장소">${options([['','홈·원정'],['0','홈'],['1','원정']],filters.venue)}</select>
  <select id="limit" aria-label="분석 경기 수">${options([[5,'5경기'],[10,'10경기']],filters.limit)}</select></div>
- <div class="guide"><span>결과 · 상대</span><span>홈 – 원정</span></div></div>
- <div class="game-list" id="gameList" tabindex="-1" aria-label="경기 선택, 방향키로 이동">${list.map(f=>`<button class="game" data-match="${esc(A.key(f))}">
- ${outcome(f)}<span class="opp"><b>${esc(opponent(f).name)}</b><small>${fmtDate(f.date)} · ${versus(f)}</small></span>
- ${score(f)}</button>`).join('')||empty(games.length?'조건에 맞는 경기가 없습니다.':'경기 기록 대기 중')}</div></aside>
+ <div class="guide"><span>상대 팀 · 대회</span><span>홈 – 원정 · 결과</span></div></div>
+ <div class="game-list" id="gameList" tabindex="-1" aria-label="경기 선택, 방향키로 이동">${list.map(fixtureButton).join('')||empty(games.length?'조건에 맞는 경기가 없습니다.':'경기 기록 대기 중')}</div></aside>
  <section id="detail" tabindex="-1"></section>`
+ loadBadges($('gameList'))
  updateSelection()
  matchDetail()
  const old=previousMatch
@@ -222,7 +270,7 @@ function matchDetail(){
    : empty(!squad?'선수단 HTML을 기다리고 있습니다. 상단 상태에서 설정을 확인하세요.':save?.history?.warning||'세이브를 분석하면 이곳에 지난 경기와 주요 지표가 표시됩니다.')
   return
  }
- const crest=(x,i)=>`<div class="club">${iconShirt(i)}<div><h2>${esc(x.name)}</h2><small>${i?'원정':'홈'}${f.us===i?' <b>내 팀</b>':''}</small></div></div>`
+ const crest=(x,i)=>`<div class="club">${badge('clubs',x.club_uid,i)}<div><h2>${esc(x.name)}</h2><small>${i?'원정':'홈'}${f.us===i?' <b>내 팀</b>':''}</small></div></div>`
  const strikes=[0,1].map(side=>{
   const go=new Map()
   for(const g of f.goals.filter(g=>g.side===side)){
@@ -234,9 +282,10 @@ function matchDetail(){
  })
  $('detail').innerHTML=`<div class="board">
  ${pitch}
- <div class="fixture">${esc(f.competition)}<span>${fmtDate(f.date)}</span></div>
+ <div class="fixture" data-tone="${competitionLabel(f.competition).tone}">${badge('competitions',f.competition_uid)}${esc(f.competition)}<span>${fmtDate(f.date)}</span></div>
  <div class="scores">${crest(f.sides[0],0)}<div class="final"><div>${score(f)}</div><small>경기 종료</small></div>${crest(f.sides[1],1)}</div>
  ${f.goals.length?`<div id="scorers" class="scorers${showGoals?' expanded':''}">${strikes.join('')}</div>`:''}</div>`
+ loadBadges($('detail'))
  const tabs=[['numbers','주요 지표'],['duel','양 팀 비교'],['tactics','전술'],['lineup','선수 기록'],['form','최근 흐름']]
  $('detail').insertAdjacentHTML('beforeend',`
  <div class="tabs">${tabs.map(([id,label])=>`<button data-detail="${id}" aria-pressed="${detail===id}">${label}</button>`).join('')}

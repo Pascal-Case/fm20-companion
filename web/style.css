@@ -64,15 +64,47 @@ select:hover,.search:focus-within{border-color:var(--accent)}
 #latest[aria-pressed=true]:before{border-radius:50%;background:currentColor}
 #latest:hover,#backMatch:hover,.sample button:hover,#resetScope:hover,#backCompare:hover,#table button:hover,button[data-player]:hover,#backList:hover,#moreColumns:hover{text-decoration:underline;text-underline-offset:3px}
 .guide{color:var(--muted);font-size:12px;padding-block:15px 9px}
-.game{width:100%;display:grid;grid-template-columns:28px minmax(0,1fr) auto;align-items:center;gap:12px;padding:13px 20px;border-bottom:1px solid var(--border)}
+.game{width:100%;display:grid;grid-template-columns:34px minmax(0,1fr);align-items:center;gap:12px;padding:12px 18px;border-bottom:1px solid var(--border)}
 .game:hover,.person-game:hover,.recent:hover,tbody tr:hover,.metric summary:hover,.metric[open] summary{background:var(--hover)}
 .game[aria-pressed=true],tr[aria-selected=true],tr[aria-selected=true]:hover{background:var(--selected)}
 .game[aria-pressed=true] .opp b,tr[aria-selected=true] button{color:var(--accent)}
 .verdict{display:grid;place-items:center;font-weight:700;font-size:13px;border-radius:5px;height:27px;width:27px;color:var(--text);background:var(--border)}
 [data-v=승]{background:var(--win);color:var(--accent)}
 [data-v=패]{background:var(--loss);color:var(--away)}
-.opp b,.opp small{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.opp small{margin-top:3px;font-size:12px}
+.rival{min-width:0;display:flex;align-items:center;justify-content:center}
+.game .rival .kit{display:block;width:100%;max-width:100%}
+.club-badge{aspect-ratio:1;object-fit:contain;filter:drop-shadow(0 0 .7px #fff) drop-shadow(0 1px 1px #060f20a6)}
+.game-info{min-width:0;container-type:inline-size}
+.game-top,.game-meta{display:flex;align-items:center;gap:8px;white-space:nowrap}
+.opp{flex:1;min-width:0}
+.opp b,.competition{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.opp b{font-size:15px;letter-spacing:-.01em}
+.game .verdict{width:22px;height:21px;font-size:12px;border-radius:4px;flex:none}
+.game-meta{margin-top:4px;font-size:12px;gap:5px}
+.game-meta time{margin-left:auto}
+.ground::before{content:"·";margin-right:5px}
+.competition{color:var(--text);font-weight:600}
+.competition[data-tone=premier]{color:#d0b7ff}
+.competition[data-tone=champions]{color:#8fcaff}
+.competition[data-tone=fa]{color:#ffaaa8}
+.competition[data-tone=leaguecup]{color:#8addb7}
+.competition[data-tone=shield]{color:#ffd18b}
+.competition[data-tone=super]{color:#88e3f1}
+.competition[data-tone=friendly]{color:#b9c6d6}
+.competition>span:last-child{display:none}
+@container (max-width:195px){
+ .competition>span:first-child{display:none}
+ .competition>span:last-child{display:inline}
+ .game-top{gap:5px}
+ .game .verdict{width:20px;height:20px}
+ .opp b{font-size:13px}
+ .game-top .result{font-size:15px}
+ .game-meta{gap:4px;font-size:11.5px}
+ .ground::before{margin-right:4px}
+}
+.competition-mark{display:block;max-width:56px;height:26px;object-fit:contain;margin-right:-4px}
+.fixture:is([data-tone=premier],[data-tone=champions]) .competition-mark{filter:brightness(0) invert(1)}
+.compact .competition-mark{height:18px;max-width:38px}
 .result{font:500 17px/1.2 "Segoe UI Variable Display","Segoe UI",sans-serif;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
 .result span{color:var(--text)}
 .result b{font-weight:800}
@@ -259,7 +291,7 @@ th button{width:100%;min-height:34px}
  header{gap:4px 3.5vw}.brand{font-size:17px}.brand svg{width:25px}
  .match{grid-template-columns:216px minmax(0,1fr)}
  .tools{padding:12px 12px 0}.list-title{gap:2px}.list-title h1{font-size:17px}.list-title h1 span{font-size:13px}
- .game{padding:12px;gap:8px}.opp b{font-size:13px}
+ .game{padding:11px 10px;gap:8px;grid-template-columns:27px minmax(0,1fr)}
  .scope-tools select{padding-inline:5px}
  .board{padding:12px}.scorers{gap:12px}.scorers span{font-size:12px}
  .meter{grid-template-columns:42px 1fr 95px 1fr 42px}.meter strong{font-size:15px}
@@ -325,7 +357,6 @@ th button{width:100%;min-height:34px}
 .compact footer{min-height:25px;padding-block:3px;font-size:11.5px}
 @media(max-width:790px){
  .brand span{display:none}
- .match{grid-template-columns:200px minmax(0,1fr)}
  .tools{padding-inline:10px}
  .list-title{margin-bottom:2px}
  .list-title h1{font-size:16px}
@@ -359,7 +390,7 @@ th button{width:100%;min-height:34px}
  .list-title,.guide,#backCompare{grid-column:1/-1}
  .guide,.compact .guide{padding-block:1px 5px}
  .game-list{display:flex;flex:none}
- .game{min-width:177px;padding:9px;gap:6px;grid-template-columns:24px minmax(0,1fr) auto;border-right:1px solid var(--border);border-bottom:0}
+ .game{min-width:215px;padding:9px;gap:7px;grid-template-columns:26px minmax(0,1fr);border-right:1px solid var(--border);border-bottom:0}
  .verdict{width:24px;height:25px;font-size:12px}
  .game .result{font-size:15px}
  h1{font-size:18px}
@@ -421,8 +452,8 @@ th button{width:100%;min-height:34px}
  .list-title{grid-column:auto;margin:0}
  .list-title h1{font-size:14px}
  .guide{display:none}
- .game .result:before{content:"홈 – 원정";display:block;font-size:11px;margin-bottom:2px}
- .game,.compact .game{padding-block:4px;min-width:202px}
+ .game-top .result{font-size:14px}
+ .game,.compact .game{padding-block:4px;min-width:215px}
  .compact #detail{padding-block:4px}
  .compact .match .board{padding-block:4px}
  .compact .match .final small{margin-top:0}

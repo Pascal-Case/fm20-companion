@@ -30,7 +30,11 @@ fn document() -> String {
 pub fn export(dir: &Path) -> Result<()> {
     let s = Sources::open(dir);
     ensure!(s.squad.is_some(), "내보낼 명단이 없습니다");
-    let mut data = serde_json::json!({"static":true, "squad":s.squad, "save":s.snapshot});
+    let logos = crate::documents()
+        .map(|folder| crate::logos::load(&folder, s.snapshot.as_ref()))
+        .unwrap_or_default();
+    let mut data =
+        serde_json::json!({"static":true, "squad":s.squad, "save":s.snapshot,"logos":logos});
     if let Some(o) = data["squad"].as_object_mut() {
         o.remove("source");
     }
@@ -211,8 +215,8 @@ pub fn show(rx: &Receiver<Update>, dir: &Path) -> Result<()> {
                     bounds = rect;
                 }
                 while let Ok(update) = rx.try_recv() {
-                    if let Some((squad, save)) = update.table {
-                        send(&web, &serde_json::json!({"squad":squad,"save":save}))?;
+                    if let Some(table) = update.table {
+                        send(&web, &table)?;
                     }
                     if let Some(trends) = update.trends {
                         send(&web, &serde_json::json!({"trends":trends}))?;

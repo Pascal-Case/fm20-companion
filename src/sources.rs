@@ -198,9 +198,9 @@ impl Sources {
         }
         if self.snapshot.as_ref().is_some_and(|s| {
             src.matches(s)
-                && s.history.as_ref().is_some_and(|h| {
-                    h.tactics_schema == crate::formation::SCHEMA || h.warning.is_some()
-                })
+                && s.history
+                    .as_ref()
+                    .is_some_and(|h| h.schema == crate::fixtures::SCHEMA || h.warning.is_some())
         }) {
             self.state.save_status = "저장 기준".into();
             return Ok(());

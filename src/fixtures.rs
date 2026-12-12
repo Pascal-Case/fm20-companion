@@ -11,10 +11,13 @@ use std::{
     io::Read,
 };
 
+// Bump when a cached fixture needs to be read from its original save again.
+pub const SCHEMA: u8 = 2;
+
 #[derive(Default, Debug, Clone, Serialize, Deserialize)]
 pub struct Report {
-    #[serde(default)]
-    pub tactics_schema: u8,
+    #[serde(default, alias = "tactics_schema")]
+    pub schema: u8,
     pub team_id: u32,
     pub matches: Vec<Fixture>,
     pub skipped: usize,
@@ -33,6 +36,8 @@ pub struct Fixture {
     pub id: u32,
     pub date: String,
     pub competition: String,
+    #[serde(default)]
+    pub competition_uid: Option<u32>,
     pub sides: [Side; 2],
     pub us: usize,
     pub goals: Vec<Goal>,
@@ -44,6 +49,8 @@ pub struct Fixture {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Side {
     pub id: u32,
+    #[serde(default)]
+    pub club_uid: Option<u32>,
     pub name: String,
     pub score: u8,
     pub shots: u8,
@@ -84,6 +91,17 @@ pub struct Appearance {
 fn u32at(b: &[u8], i: usize) -> Option<u32> {
     Some(u32::from_le_bytes(b.get(i..i + 4)?.try_into().ok()?))
 }
+fn graphic_uid(b: &[u8], at: usize) -> Option<u32> {
+    u32at(b, at).filter(|&id| id != 0 && id != u32::MAX)
+}
+
+// The team index used for the squad is save-specific. A first-team reference
+// also carries the persistent identifier twice. Ignore ambiguous references.
+fn club_uid(reference: &[u8]) -> Option<u32> {
+    let uid = graphic_uid(reference, 11)?;
+    (reference.starts_with(&[2, 1]) && u32at(reference, 26) == Some(uid)).then_some(uid)
+}
+
 fn u16at(b: &[u8], i: usize) -> Option<u16> {
     Some(u16::from_le_bytes(b.get(i..i + 2)?.try_into().ok()?))
 }
@@ -200,6 +218,7 @@ fn parse_side(
     side: usize,
     names: &HashMap<u32, Identity>,
     name: String,
+    reference: &[u8],
 ) -> Option<(Side, Vec<Appearance>, Vec<formation::Slot>)> {
     let count = *b.get(at + 8)? as usize;
     if !(11..=32).contains(&count) {
@@ -209,6 +228,7 @@ fn parse_side(
     let stats = second + 1 + 3 * (*b.get(second)? as usize);
     let mut team = Side {
         id: u32at(b, at)?,
+        club_uid: club_uid(reference),
         name,
         score: b[at + 9],
         shots: b[at + 18],
@@ -337,7 +357,7 @@ fn details(
         let pos = memmem::find_iter(b.get(begin..21500.min(b.len()))?, tag)
             .map(|p| begin + p + 1)
             .find(|&p| b.get(p + 8).is_some_and(|n| (11..=32).contains(n)))?;
-        let (record, players, slots) = parse_side(b, pos, side, &people, name)?;
+        let (record, players, slots) = parse_side(b, pos, side, &people, name, reference)?;
         formations[side] = formation::timeline(b, side as u8, &slots);
         mirrored[1 - side] = b[pos + 11];
         if goals.iter().filter(|g| g.side as usize == side).count() != record.score as usize {
@@ -362,6 +382,7 @@ fn details(
         id,
         date,
         competition,
+        competition_uid: graphic_uid(b, 39),
         sides: sides.try_into().ok()?,
         us,
         goals,
@@ -400,7 +421,7 @@ pub fn parse(table: &[u8], base: &Squad, players: &[Player], year: u16) -> Resul
         .ok_or_else(|| anyhow::anyhow!("주요 소속 팀 확인 불가"))?;
     let roster = players.iter().map(|p| (p.uid, p.name.as_str())).collect();
     let mut report = Report {
-        tactics_schema: formation::SCHEMA,
+        schema: SCHEMA,
         team_id,
         ..Default::default()
     };
@@ -462,6 +483,19 @@ pub fn parse(table: &[u8], base: &Squad, players: &[Player], year: u16) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn club_crest_needs_matching_persistent_identifiers() {
+        let mut r = [0u8; 30];
+        r[..2].copy_from_slice(&[2, 1]);
+        r[2..6].copy_from_slice(&19u32.to_le_bytes());
+        r[11..15].copy_from_slice(&72u32.to_le_bytes());
+        assert_eq!(club_uid(&r), None);
+        r[26..30].copy_from_slice(&72u32.to_le_bytes());
+        assert_eq!(club_uid(&r), Some(72));
+        assert_eq!(club_uid(&r[..29]), None);
+        assert_eq!(graphic_uid(&[255; 4], 0), None);
+        assert_eq!(graphic_uid(&[0; 4], 0), None);
+    }
     #[test]
     fn minute_dates() {
         // Synthetic kickoffs around leap day, one minute apart.

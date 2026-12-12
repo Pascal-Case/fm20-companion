@@ -5,7 +5,6 @@ use memchr::{memchr_iter, memmem};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 
-pub const SCHEMA: u8 = 1;
 const TICKS_PER_MINUTE: u32 = 240;
 // Approximate delay between a period break and the restart in these match records.
 const RESTART: u32 = 56;

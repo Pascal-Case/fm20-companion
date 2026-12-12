@@ -6,6 +6,7 @@ mod fixtures;
 mod formation;
 mod history;
 mod live;
+mod logos;
 mod matches;
 mod savegame;
 mod sources;
@@ -57,9 +58,28 @@ struct Reading {
     history_error: Option<String>,
 }
 
+// Resolve artwork only when the underlying table changes. The frequently
+// updated live readings and the persisted save cache contain no image bytes.
+#[derive(Serialize)]
+struct Table {
+    squad: squad::Squad,
+    save: Option<savegame::Snapshot>,
+    logos: logos::Logos,
+}
+
+impl Table {
+    fn new(folder: &Path, squad: &squad::Squad, save: Option<&savegame::Snapshot>) -> Self {
+        Self {
+            squad: squad.clone(),
+            save: save.cloned(),
+            logos: logos::load(folder, save),
+        }
+    }
+}
+
 struct Update {
     reading: Reading,
-    table: Option<(squad::Squad, Option<savegame::Snapshot>)>,
+    table: Option<Table>,
     trends: Option<history::Trends>,
     observed_history: Option<Vec<matches::Record>>,
 }
@@ -176,7 +196,7 @@ fn collect(dir: &Path, tx: mpsc::Sender<Update>, once: bool, stop: &AtomicBool) 
             if tx
                 .send(Update {
                     reading: initial,
-                    table: Some((squad.clone(), src.snapshot.clone())),
+                    table: Some(Table::new(&folder, squad, src.snapshot.as_ref())),
                     trends: None,
                     observed_history: None,
                 })
@@ -287,9 +307,11 @@ fn collect(dir: &Path, tx: mpsc::Sender<Update>, once: bool, stop: &AtomicBool) 
             failures = 0
         }
         let on_board = r.screen.as_ref().is_some_and(|s| s.board.is_some());
-        let table = if sent != src.revision {
+        let table = if !once && sent != src.revision {
             sent = src.revision;
-            src.squad.clone().map(|s| (s, src.snapshot.clone()))
+            src.squad
+                .as_ref()
+                .map(|s| Table::new(&folder, s, src.snapshot.as_ref()))
         } else {
             None
         };

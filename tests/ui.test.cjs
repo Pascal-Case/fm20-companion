@@ -246,5 +246,43 @@ test('Dashboard keyboard, snapshot and layout regressions',async t=>{
     await load(snapshot(5))
     assert.match(await el('#sheet').innerText(),/선발 배치를 확인하지 못했습니다/)
   })
+
+  await t.test('All competitions show names, ground, accessible scores and local UID logos',async()=>{
+    const data=snapshot(4)
+    const pixel='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+    data.logos={clubs:{71:pixel,72:pixel,73:pixel},competitions:{71:pixel}}
+    const comps=['English Premier League','UEFA Champions League','Test <Cup>','Friendly']
+    for(const [i,g] of data.save.history.matches.entries()){
+      g.competition=comps[i]
+      g.competition_uid=71+i
+      g.sides[g.us].club_uid=71
+      if(i<2)g.sides[1-g.us].club_uid=72+i
+    }
+    await load(data)
+    await el('#league').selectOption('')
+    await el('#venue').selectOption('')
+    await click('.game')
+    assert.deepEqual(await el('.competition').allInnerTexts(),['EPL','UCL','Test <Cup>','친선'])
+    assert.match(await el('.game').first().getAttribute('aria-label'),/English Premier League.*홈 0 대 원정 1/)
+    assert.deepEqual(await el('.game .ground').allInnerTexts(),['홈','원정','홈','원정'])
+    const ids=selector=>el(selector).evaluateAll(xs=>xs.map(x=>Number(x.dataset.uid)))
+    assert.deepEqual(await ids('.rival img'),[72,73])
+    assert.equal(await el('.rival svg').count(),2)
+    assert.deepEqual(await ids('.club img'),[71,72])
+    assert.deepEqual(await ids('.competition-mark'),[71])
+    await p.evaluate(()=>Promise.all(Array.from(document.images,img=>img.decode())))
+    await press('ArrowDown')
+    assert.deepEqual(await ids('.club img'),[73,71])
+    assert.equal(await el('.competition-mark').count(),0)
+    await p.setViewportSize({width:1400,height:880})
+    assert.deepEqual(await el('.competition').allInnerTexts(),['프리미어 리그','챔피언스 리그','Test <Cup>','친선 경기'])
+    await el('#league').selectOption('Test <Cup>')
+    assert.equal(await el('.game').count(),1)
+    assert.equal(await el('.competition').innerText(),'Test <Cup>')
+    assert.equal(await el('.club svg').count(),1)
+    await load(snapshot(3))
+    assert.equal(await el('.game img,.board img').count(),0)
+    assert.equal(await el('.game .competition').count(),3)
+  })
   assert.deepEqual(issues,[])
 })

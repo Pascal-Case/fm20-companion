@@ -152,7 +152,7 @@ pub fn show(rx: Receiver<Update>, dir: &Path) -> Result<()> {
         let hwnd = CreateWindowExW(
             WINDOW_EX_STYLE::default(),
             class,
-            w!("FM20 Companion 0.4.2  ·  기본 창"),
+            w!("FM20 Companion 0.4.3  ·  기본 창"),
             WS_OVERLAPPEDWINDOW,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
@@ -377,7 +377,12 @@ pub fn show(rx: Receiver<Update>, dir: &Path) -> Result<()> {
                         label(raw, &text);
                         last_text = text
                     }
-                    if let Some((squad, snapshot)) = update.table {
+                    if let Some(crate::Table {
+                        squad,
+                        save: snapshot,
+                        ..
+                    }) = update.table
+                    {
                         render(list, &squad, snapshot.as_ref(), &keys);
                         base = format!("HTML {}명   ·   {}", squad.players.len(), squad.source);
                         saved = snapshot
