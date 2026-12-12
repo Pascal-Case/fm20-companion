@@ -137,6 +137,40 @@ const MatchAnalysis = (() => {
     return roster
   }
 
+  // The save has no ordering within a minute. Update both sides together
+  // at equal timestamps. Never infer a lead from the order of those rows.
+  function goalFrames(f){
+    if(!Array.isArray(f.goals) || !f.goals.length || f.sides?.length!==2)return []
+    const frames=[]
+    for(const goal of f.goals){
+      if(!goal)return []
+      const {minute,added=0,side}=goal
+      if(!Number.isInteger(minute) || minute<1 || minute>150 ||
+         !Number.isInteger(added) || added<0 || added>99 ||
+         (side!==0 && side!==1))return []
+      const prev=frames.at(-1)
+      if(prev && (minute<prev.minute || minute===prev.minute && added<prev.added))return []
+      if(prev && minute===prev.minute && added===prev.added)prev.goals.push(goal)
+      else frames.push({minute,added,goals:[goal]})
+    }
+    const score=[0,0]
+    let lastLeader=null
+    for(const frame of frames){
+      const side=frame.goals[0].side
+      const tied=score[0]===score[1]
+      for(const goal of frame.goals)score[goal.side]++
+      frame.score=score.slice()
+      frame.side=frame.goals.every(g=>g.side===side)?side:null
+      if(frame.goals.length>1)frame.label='같은 시각 '+frame.goals.length+'골'
+      else if(score[0]===score[1])frame.label='동점골'
+      else if(tied && lastLeader===1-side)frame.label='역전골'
+      else if(tied)frame.label=score[side]===1?'선제골':'앞서가는 골'
+      else frame.label=score[side]>score[1-side]?'추가골':'추격골'
+      if(score[0]!==score[1])lastLeader=score[0]>score[1]?0:1
+    }
+    return f.sides.every((s,i)=>s.score===score[i])?frames:[]
+  }
+
   function phases(f,side){
     const timeline=f.formations?.[side]
     const rows=[],unassigned=[]
@@ -181,7 +215,7 @@ const MatchAnalysis = (() => {
     })
   }
 
-  return {team, opponent, key, playerKey, scope, metrics, compare, players, scoreline, connection, fold, phases, observedPhases}
+  return {team, opponent, key, playerKey, scope, metrics, compare, players, scoreline, connection, fold, goalFrames, phases, observedPhases}
 })()
 
 if (typeof module !== 'undefined') module.exports = MatchAnalysis

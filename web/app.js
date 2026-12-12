@@ -64,6 +64,7 @@ function focusControl(node){
 function currentControl(){
  const e=document.activeElement
  if(!$('page').contains(e))return null
+ if(e.closest('.replay-controls'))return '#playGoals'
  if(e.id)return '#'+e.id
  if(e.matches('summary'))return `[data-metric="${e.parentElement.dataset.metric}"] summary`
  const item=e.closest('[data-metric]')
@@ -152,6 +153,7 @@ function status(){
 }
 
 function render(){
+ GoalReplay.close(false)
  document.querySelectorAll('[data-page]').forEach(b=>b.setAttribute('aria-current',b.dataset.page===page?'page':'false'))
  $('page').className=page
  if(page==='match')matches()
@@ -264,6 +266,7 @@ function revealSelection(){
  else if(rect.right>parent.right)box.scrollLeft+=rect.right-parent.right
 }
 function matchDetail(){
+ GoalReplay.close(false)
  const f=view.fixture
  if(!f){
   $('detail').innerHTML=games.length
@@ -272,9 +275,11 @@ function matchDetail(){
   return
  }
  const crest=(x,i)=>`<div class="club">${badge('clubs',x.club_uid,i)}<div><h2>${esc(x.name)}</h2><small>${i?'원정':'홈'}${f.us===i?' <b>내 팀</b>':''}</small></div></div>`
+ const frames=A.goalFrames(f)
+ const goals=Array.isArray(f.goals)?f.goals:[]
  const strikes=[0,1].map(side=>{
   const go=new Map()
-  for(const g of f.goals.filter(g=>g.side===side)){
+  for(const g of goals.filter(g=>g?.side===side)){
     const who=g.scorer||'선수 미확인'
     if(!go.has(who))go.set(who,[])
     go.get(who).push(`${g.minute}${g.added?'+'+g.added:''}′`)
@@ -283,14 +288,16 @@ function matchDetail(){
  })
  $('detail').innerHTML=`<div class="board">
  ${pitch}
- <div class="fixture" data-tone="${competitionLabel(f.competition).tone}">${badge('competitions',f.competition_uid)}${esc(f.competition)}<span>${fmtDate(f.date)}</span></div>
+ <div class="board-head"><div class="fixture" data-tone="${competitionLabel(f.competition).tone}">${badge('competitions',f.competition_uid)}${esc(f.competition)}<span>${fmtDate(f.date)}</span></div>
+ ${frames.length?GoalReplay.trigger:''}</div>
  <div class="scores">${crest(f.sides[0],0)}<div class="final"><div>${score(f)}</div><small>경기 종료</small></div>${crest(f.sides[1],1)}</div>
- ${f.goals.length?`<div id="scorers" class="scorers${showGoals?' expanded':''}">${strikes.join('')}</div>`:''}</div>`
+ <div class="board-foot">${goals.length?`<div id="scorers" class="scorers${showGoals?' expanded':''}">${strikes.join('')}</div>`:''}</div></div>`
+ if(frames.length)$('playGoals').onclick=()=>GoalReplay.start($('playGoals'),frames)
  loadBadges($('detail'))
  const tabs=[['numbers','주요 지표'],['duel','양 팀 비교'],['tactics','전술'],['lineup','선수 기록'],['form','최근 흐름']]
  $('detail').insertAdjacentHTML('beforeend',`
  <div class="tabs">${tabs.map(([id,label])=>`<button data-detail="${id}" aria-pressed="${detail===id}">${label}</button>`).join('')}
- ${f.goals.length?`<button id="toggleGoals" aria-expanded="${showGoals}" aria-controls="scorers">득점자</button>`:''}
+ ${goals.length?`<button id="toggleGoals" aria-expanded="${showGoals}" aria-controls="scorers">득점자</button>`:''}
  <button class="skip" id="toSelection">선택한 경기로 이동</button>
  <small>${esc(selectorLabel())} · ${filters.limit}경기</small></div>
  ${view.sameDay.length?`<p class="muted">같은 날짜의 다른 ${view.sameDay.length}경기는 순서를 알 수 없어 집계에서 제외했습니다.</p>`:''}
@@ -822,6 +829,7 @@ document.addEventListener('click',e=>{
   return focusControl($('gameList').querySelector('[aria-pressed=true]'))
  }
  if(b.id==='toggleGoals'){
+  GoalReplay.close(false)
   showGoals=$('scorers').classList.toggle('expanded')
   b.setAttribute('aria-expanded',String(showGoals))
   return
@@ -885,6 +893,7 @@ document.addEventListener('click',e=>{
 document.addEventListener('keydown',e=>{
  if($('fontDialog').open||e.isComposing||e.altKey||e.metaKey||e.ctrlKey)return
  if(e.key==='Escape'){
+  if(GoalReplay.close(true)){e.preventDefault();return}
   if(page==='players' && rosterContext && e.target.id!=='query')backToMatch()
   else if(page==='match' && trail.length && e.target.tagName!=='SELECT')backCompare()
  }

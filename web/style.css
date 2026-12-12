@@ -600,6 +600,81 @@ button.phase[aria-pressed=true] b{color:var(--accent)}
  #fontPreview strong{font-size:18px}
  #fontList{height:clamp(72px,calc(100dvh - 255px),143px)}
 }
+/* Saved-match playback occupies only the existing scoreboard. */
+.match .board{container-type:inline-size}
+.board-head{display:grid;grid-template-columns:1fr minmax(0,auto) 1fr;align-items:center;gap:8px;min-height:28px}
+.board-head .fixture{grid-column:2;min-width:0;text-align:center}
+.board-head .fixture span{white-space:nowrap}
+#playGoals,.replay-final{grid-column:3;justify-self:end;white-space:nowrap;color:var(--accent);font-size:13px}
+#playGoals{display:flex;align-items:center;gap:5px;font-weight:650;min-height:30px;padding:3px 10px 3px 6px;border:1px solid var(--accent);border-radius:5px}
+#playGoals:hover,#goalPlay{background:var(--accent);color:var(--base)}
+#playGoals:active,#goalPlay:hover{background:var(--ink);color:var(--base)}
+.replay-final{line-height:30px}
+.board-foot{display:grid;grid-template-columns:minmax(0,1fr)}
+.board-foot>*{grid-area:1/1}
+.replaying .scorers{visibility:hidden}
+.replaying .scores{position:relative;isolation:isolate}
+.goal-net{position:absolute;inset:0;z-index:-1;pointer-events:none;width:100%;height:100%;mask-image:linear-gradient(transparent,#000 18%,#000 64%,transparent 92%)}
+.replaying .club h2{text-shadow:0 1px 3px var(--base)}
+.replaying .result>.double{min-width:1.2em}
+.replaying .result>*{display:inline-block}
+.replaying .final small{display:grid;white-space:nowrap;font-weight:700}
+.replaying .final small span{grid-area:1/1;visibility:hidden}
+.replaying .final small .current{visibility:visible}
+.replaying{--scored:var(--accent)}
+.replaying[data-scoring="0"]{--scored:var(--home)}
+.replaying[data-scoring="1"]{--scored:var(--away)}
+.replaying .final small,.replaying .replay-who span,
+.replaying[data-scoring="0"] .result>:first-child,
+.replaying[data-scoring="1"] .result>:last-child{color:var(--scored)}
+.replay-controls{display:grid;align-items:center;grid-template-columns:auto minmax(0,1fr) minmax(125px,1.6fr) auto auto;gap:15px;border-top:1px solid var(--edge);padding-top:8px;font-size:14px}
+.replay-transport,.replay-who{display:flex;align-items:center;min-width:0;gap:4px}
+.replay-controls button{width:34px;height:34px;display:grid;place-items:center;border-radius:5px;color:var(--ink)}
+.replay-controls button[hidden]{display:none}
+.replay-controls [aria-disabled=true]{color:var(--muted);opacity:.5;cursor:default}
+.replay-controls button:not([aria-disabled=true]):hover{background:var(--edge)}
+.replay-controls button:focus-visible,#playGoals:focus-visible{outline-offset:2px}
+#goalPlay{border-radius:50%}
+.replay-who span{flex:none;font-size:12px;font-weight:650;margin-right:4px}
+.replay-who span:empty{display:none}
+.replay-who strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:15px}
+.replay-count{font-size:13px;text-align:center;white-space:nowrap;color:var(--text);min-width:5ch}
+.replay-rail{position:relative}
+.replay-ticks{position:absolute;inset:50% 8px auto;display:flex;align-items:center;justify-content:space-between;height:3px;transform:translateY(-50%);pointer-events:none;background:linear-gradient(to right,var(--accent) var(--played),var(--rail) var(--played))}
+.replay-ticks i{width:8px;height:8px;margin:0 -4px;flex:none;background:var(--ink);border:1px solid var(--base);border-radius:50%}
+.replay-ticks [data-side="0"]{background:var(--home)}
+.replay-ticks [data-side="1"]{background:var(--away)}
+#goalSeek{appearance:none;display:block;width:100%;height:34px;margin:0;position:relative;background:transparent;cursor:pointer;touch-action:pan-y}
+#goalSeek:focus-visible{outline-width:2px;border-radius:5px}
+#goalSeek::-webkit-slider-thumb{appearance:none;width:16px;height:16px;background:var(--base);border:4px solid var(--accent);border-radius:50%}
+#goalSeek:hover::-webkit-slider-thumb,#goalSeek:active::-webkit-slider-thumb{background:var(--ink)}
+#goalSeek::-moz-range-thumb{box-sizing:border-box;width:16px;height:16px;background:var(--base);border:4px solid var(--accent);border-radius:50%}
+@container (max-width:680px){
+ .board-head{grid-template-columns:minmax(0,1fr) auto}
+ .board-head .fixture{grid-column:1;justify-content:flex-start;text-align:left;gap:7px;font-size:12px}
+ .board-head .fixture span{padding-left:7px}
+ #playGoals,.replay-final{grid-column:2;font-size:12px}
+ .replay-controls{grid-template-columns:auto minmax(0,1fr) auto;gap:0 8px;padding-top:5px}
+ .replay-rail{grid-column:1/3;grid-row:2}
+ .replay-count{grid-column:3;grid-row:2}
+ #goalClose{grid-column:3;grid-row:1;justify-self:center}
+ .replay-transport{gap:0}
+ .replay-who strong{font-size:13px}
+}
+@container (max-width:380px){
+ .board-head .fixture{flex-wrap:wrap;row-gap:1px}
+ .fixture .competition-mark{width:15px;height:17px}
+ .board-head .fixture span{width:100%;border-left:0;padding:0;font-size:11px}
+ .replay-controls button{width:30px;height:30px}
+ .replay-controls{gap:0 4px}
+ .replay-who{gap:1px}
+ .replaying .final small{font-size:11px}
+}
+@media(forced-colors:active){
+ .goal-net,.replay-ticks{display:none}
+ #goalSeek{appearance:auto}
+ #goalSeek::-webkit-slider-thumb{appearance:auto}
+}
 @media(prefers-reduced-motion:reduce){*,*::after{animation:none!important;transition:none!important}}
 @media(forced-colors:active){
  :focus-visible{outline-color:Highlight}

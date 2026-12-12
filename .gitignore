@@ -15,6 +15,7 @@
 !/web/app.js
 !/web/analysis.js
 !/web/fonts.js
+!/web/replay.js
 !/tests/
 /tests/*
 !/tests/analysis.test.cjs

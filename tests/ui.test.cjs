@@ -8,7 +8,8 @@ const {join}=require('node:path')
 const {chromium}=require('playwright')
 const read=name=>readFileSync(join(__dirname,'..','web',name),'utf8')
 const page=read('index.html').replace('/*STYLE*/',read('style.css'))
-  .replace('/*ANALYSIS*/',read('analysis.js')).replace('/*FONTS*/',read('fonts.js')).replace('/*APP*/',read('app.js'))
+  .replace('/*ANALYSIS*/',read('analysis.js')).replace('/*FONTS*/',read('fonts.js')).replace('/*REPLAY*/',read('replay.js'))
+  .replace('/*APP*/',read('app.js'))
 
 function snapshot(n){
   const players=['가나다','Player B','Player C'].map((name,i)=>({name,uid:i+1,ca:100+i,pa:125,team_id:1}))
@@ -48,6 +49,8 @@ test('Dashboard keyboard, snapshot and layout regressions',async t=>{
       await el('#limit').focus()
       await press('Tab')
       assert.ok(await active('.game'))
+      await press('Tab')
+      assert.ok(await active('#playGoals'))
       await press('Tab')
       assert.ok(await active('[data-detail=numbers]'))
     }
@@ -353,4 +356,184 @@ test('Desktop font preview, cancellation, acknowledgement and reset',async t=>{
   assert.equal(await chosen(),'')
   assert.deepEqual((await requests()).at(-1),{font_family:''})
   assert.deepEqual(errors,[])
+})
+
+test('Saved goal replay stays inside the selected scoreboard',async t=>{
+  const browser=await chromium.launch({executablePath:process.env.QA_BROWSER||undefined})
+  t.after(()=>browser.close())
+  const p=await browser.newPage({viewport:{width:1400,height:900},offline:true,reducedMotion:'no-preference'})
+  const issues=[]
+  p.on('pageerror',e=>issues.push(e.message))
+  p.on('request',r=>issues.push(r.url()))
+  p.setDefaultTimeout(8000)
+  await p.clock.install()
+  await p.setContent(page)
+  await p.clock.pauseAt(new Date(await p.evaluate(()=>Date.now()+2000)))
+  const el=s=>p.locator(s).first()
+  const click=s=>el(s).evaluate(b=>b.click())
+  const press=k=>p.keyboard.press(k)
+  const score=()=>el('.final .result').innerText()
+  const seek=()=>el('#goalSeek').inputValue()
+  const run=ms=>p.clock.runFor(ms)
+  const load=data=>p.evaluate(v=>receive(v),data)
+  const make=()=>{
+    const data=snapshot(20)
+    const f=data.save.history.matches[0]
+    f.us=1
+    f.sides[0].score=1
+    f.sides[1].score=2
+    f.goals=[{minute:14,side:0,scorer:'<Player A>'},{minute:74,side:1},{minute:90,added:3,side:1,scorer:'Player C'}]
+    return data
+  }
+  const noMotion=async()=>assert.equal(await p.locator('.goal-net,[style*="translateX"]').count(),0)
+
+  await t.test('Play, pause, equalize and turn the game around, leaving final stats intact',async()=>{
+    await load(make())
+    await click('[data-metric="shots"] summary')
+    await el('#gameList').evaluate(e=>{e.scrollTop=80})
+    const scroll=await el('#gameList').evaluate(e=>e.scrollTop)
+    const sheet=await el('#sheet').innerText()
+    await el('#playGoals').focus()
+    await press('Enter')
+    assert.equal(await score(),'0 – 0')
+    assert.equal(await el('.replay-final').innerText(),'최종 1 – 2')
+    assert.equal(await p.evaluate(()=>document.activeElement.id),'goalSeek')
+    assert.ok(await el('#scorers').isHidden())
+    await run(550)
+    assert.equal(await score(),'1 – 0')
+    assert.equal(await el('.replay-who strong').innerText(),'<Player A>')
+    const startPath=await el('.goal-net.c0 path').getAttribute('d')
+    await click('#goalPlay')
+    await run(170)
+    assert.notEqual(await el('.goal-net path').getAttribute('d'),startPath)
+    await run(1600)
+    assert.equal(await seek(),'1')
+    await noMotion()
+    await click('#goalPlay')
+    await run(1350)
+    assert.equal(await score(),'1 – 1')
+    assert.match(await el('.final small').innerText(),/74′ · 동점골/)
+    assert.equal(await el('.replay-who strong').innerText(),'선수 미확인')
+    await run(1300)
+    assert.equal(await score(),'1 – 2')
+    assert.ok(await el('.goal-net.c1').isVisible())
+    assert.match(await el('#goalSeek').getAttribute('aria-valuetext'),/90\+3′ · 역전골.*Player C/)
+    assert.equal(await el('#goalPlay').getAttribute('aria-label'),'처음부터 재생')
+    await run(2500)
+    await noMotion()
+    assert.equal(await seek(),'3')
+    await click('#goalPlay')
+    assert.equal(await score(),'0 – 0')
+    assert.equal(await el('.game .result').innerText(),'1 – 2')
+    assert.equal(await el('#sheet').innerText(),sheet)
+    await press('Escape')
+    assert.equal(await score(),'1 – 2')
+    assert.ok(await el('#scorers').isVisible())
+    assert.equal(await p.evaluate(()=>document.activeElement.id),'playGoals')
+    assert.equal(await el('#gameList').evaluate(e=>e.scrollTop),scroll)
+    assert.ok(await el('[data-metric="shots"]').evaluate(e=>e.open))
+  })
+
+  await t.test('Continuous scrubbing, reversed goals, fast input and motion preference changes',async()=>{
+    await click('#playGoals')
+    const box=await el('#goalSeek').boundingBox()
+    await p.mouse.move(box.x+8,box.y+box.height/2)
+    await p.mouse.down()
+    await p.mouse.move(box.x+box.width-8,box.y+box.height/2,{steps:6})
+    await p.mouse.up()
+    assert.equal(await seek(),'3')
+    await press('ArrowLeft')
+    assert.equal(await score(),'1 – 1')
+    assert.ok(await el('.goal-net.c1').isVisible())
+    await press('Home')
+    await press('ArrowRight')
+    assert.equal(await p.locator('.goal-net').count(),1)
+    assert.ok(await el('.goal-net.c0').isVisible())
+    await run(2000)
+    assert.equal(await seek(),'1')
+    await click('#goalPlay')
+    await run(1340)
+    await p.emulateMedia({reducedMotion:'reduce'})
+    await run(100)
+    await noMotion()
+    assert.ok(await el('#goalPlay').isHidden())
+    await run(2000)
+    assert.equal(await seek(),'2')
+    await press('End')
+    assert.equal(await score(),'1 – 2')
+    await noMotion()
+    await click('#goalClose')
+  })
+
+  await t.test('Reduced motion, tied times, two-digit scores and stable narrow layouts',async()=>{
+    const data=make(),f=data.save.history.matches[0]
+    f.sides[0].score=10
+    f.sides[1].score=0
+    f.sides[0].name='긴 이름 테스트 축구 클럽'
+    f.sides[1].name='아주 긴 이름의 선수단'
+    f.goals=Array.from({length:10},(_,i)=>({side:0,minute:i>=8?90:12+6*i,added:i>=8?10:0,scorer:'Long name '.repeat(8)}))
+    await load(data)
+    for(const width of [320,480,760,1400]){
+      await p.setViewportSize({width,height:width===1400?900:568})
+      await click('#playGoals')
+      await run(1000)
+      assert.equal(await seek(),'0')
+      assert.ok(await el('#goalPlay').isHidden())
+      assert.equal(await el('#goalSeek').getAttribute('max'),'9')
+      const layout=await p.evaluate(()=>{
+        const height=document.querySelector('.board').offsetHeight
+        for(let i=1;i<=9;i++){
+          document.getElementById('goalNext').click()
+          if(document.querySelector('.board').offsetHeight!==height)return 'height changed'
+          for(const e of document.querySelectorAll('.board,.board-head,.scores,.final,.replay-controls,.replay-who,.replay-rail')){
+            if(e.scrollWidth>e.clientWidth+1)return e.className
+          }
+        }
+        return 'stable'
+      })
+      assert.equal(layout,'stable',String(width))
+      assert.equal(await score(),'10 – 0')
+      assert.match(await el('.final small').innerText(),/90\+10′ · 같은 시각 2골/)
+      await noMotion()
+      await click('#goalClose')
+    }
+    await p.emulateMedia({reducedMotion:'no-preference'})
+  })
+
+  await t.test('Changing match, data, page or visibility cancels the old playback',async()=>{
+    const data=make()
+    await load(data)
+    await click('#playGoals')
+    await run(500)
+    await p.evaluate(()=>{Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'))})
+    await noMotion()
+    await p.evaluate(()=>{delete document.hidden;document.dispatchEvent(new Event('visibilitychange'))})
+    await run(1700)
+    assert.equal(await seek(),'1')
+    await click('#goalPlay')
+    await load(data)
+    assert.equal(await score(),'1 – 2')
+    assert.equal(await p.evaluate(()=>document.activeElement.id),'playGoals')
+    await click('#playGoals')
+    await run(500)
+    await click('.game:nth-child(2)')
+    await run(1600)
+    assert.equal(await p.locator('#playGoals,.replay-controls').count(),0)
+    assert.equal(await score(),'1 – 1')
+    await click('.game')
+    await click('#playGoals')
+    await run(500)
+    await click('[data-page=players]')
+    await click('[data-page=match]')
+    await run(1700)
+    await noMotion()
+    assert.equal(await score(),'1 – 2')
+    const f=data.save.history.matches[0]
+    f.sides[0].score=f.sides[1].score=0
+    f.goals=[]
+    await load(data)
+    assert.equal(await p.locator('#playGoals,.replay-controls').count(),0)
+    assert.equal(await score(),'0 – 0')
+    assert.deepEqual(issues,[])
+  })
 })

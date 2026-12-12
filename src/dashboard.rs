@@ -24,6 +24,7 @@ fn document() -> String {
         .replace("/*STYLE*/", include_str!("../web/style.css"))
         .replace("/*ANALYSIS*/", include_str!("../web/analysis.js"))
         .replace("/*FONTS*/", include_str!("../web/fonts.js"))
+        .replace("/*REPLAY*/", include_str!("../web/replay.js"))
         .replace("/*APP*/", include_str!("../web/app.js"))
 }
 
@@ -311,6 +312,7 @@ mod tests {
         std::fs::remove_dir(dir)?;
         assert!(html.contains(include_str!("../web/analysis.js")));
         assert!(html.contains(include_str!("../web/fonts.js")));
+        assert!(html.contains(include_str!("../web/replay.js")));
         assert!(!html.contains(r#""font_options":"#));
         assert!(html.contains(r#""day_code":1"#));
         assert!(html.contains(r"\u003cBlue \u0026 Green\u003e"));

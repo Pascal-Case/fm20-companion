@@ -195,3 +195,47 @@ test('Interval shots need fresh cumulative pairs, possession is a snapshot',()=>
   assert.equal(A.observedPhases(r,1)[1].shots,null)
   assert.deepEqual(A.observedPhases(r,0),[])
 })
+
+test('Replay advances the home and away scores in match order including stoppage time',()=>{
+  for(const us of [0,1]){
+    const f=fixture(1,us)
+    const goals=[{minute:12,side:us},{minute:45,added:3,side:1-us},{minute:46,side:1-us}]
+    f.goals=goals.map(Object.freeze)
+    const steps=A.goalFrames(f)
+    assert.deepEqual(steps.map(s=>s.label),['선제골','동점골','역전골'])
+    assert.deepEqual(steps.map(s=>s.score),[[1-us,us],[1,1],[1+us,2-us]])
+    assert.deepEqual(steps.map(s=>[s.minute,s.added,s.side]),[[12,0,us],[45,3,1-us],[46,0,1-us]])
+    assert.deepEqual(f.goals,goals)
+  }
+})
+
+test('Equal timestamps are one step, with no fictitious lead or comeback',()=>{
+  const f=fixture(2)
+  f.goals=[{minute:90,side:1},{minute:90,side:0},{minute:90,added:1,side:1}]
+  const steps=A.goalFrames(f)
+  assert.equal(steps.length,2)
+  assert.deepEqual(steps[0].score,[1,1])
+  assert.equal(steps[0].side,null)
+  assert.equal(steps[0].goals.length,2)
+  assert.equal(steps[1].label,'앞서가는 골')
+  f.goals=[{minute:45,side:1},{minute:45,side:1},{minute:90,side:0}]
+  assert.deepEqual(A.goalFrames(f).map(s=>s.score),[[0,2],[1,2]])
+  assert.equal(A.goalFrames(f)[1].label,'추격골')
+})
+
+test('No replay for missing or inconsistent scores and uncertain clocks',()=>{
+  const f=fixture(3)
+  const goals=[{minute:45,added:2,side:0},{minute:67,side:1},{minute:90,side:1}]
+  assert.deepEqual(A.goalFrames(f),[])
+  assert.deepEqual(A.goalFrames({...f,goals:[],sides:[{score:0},{score:0}]}),[])
+  assert.deepEqual(A.goalFrames({...f,goals:goals.slice(0,2)}),[])
+  for(const bad of [{side:0},{side:2},{minute:0},{minute:44},{minute:45,added:1},
+                    {minute:155},{minute:null},{added:-1},{added:2.5},{added:'2'}]){
+    assert.deepEqual(A.goalFrames({...f,goals:[goals[0],{...goals[1],...bad},goals[2]]}),[])
+  }
+  const ten=Array.from({length:10},(_,i)=>({side:0,minute:1+i}))
+  const steps=A.goalFrames({goals:ten,sides:[{score:10},{score:0}]})
+  assert.equal(steps.length,10)
+  assert.equal(steps.at(-1).label,'추가골')
+  assert.deepEqual(steps.at(-1).score,[10,0])
+})
