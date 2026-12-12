@@ -104,6 +104,7 @@ function rememberMatch(){
 }
 
 function receive(v){
+ if('font_options' in v || 'font_saved' in v)return FontPicker.receive(v)
  if(v.static)offline=true
  if('squad' in v){
   // Keep the original input and composition session alive across WebView messages.
@@ -882,7 +883,7 @@ document.addEventListener('click',e=>{
  }
 })
 document.addEventListener('keydown',e=>{
- if(e.isComposing||e.altKey||e.metaKey||e.ctrlKey)return
+ if($('fontDialog').open||e.isComposing||e.altKey||e.metaKey||e.ctrlKey)return
  if(e.key==='Escape'){
   if(page==='players' && rosterContext && e.target.id!=='query')backToMatch()
   else if(page==='match' && trail.length && e.target.tagName!=='SELECT')backCompare()

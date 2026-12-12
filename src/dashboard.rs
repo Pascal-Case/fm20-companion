@@ -1,6 +1,6 @@
 //! The UI is embedded and receives typed JSON. No TCP server, remote page,
 //! shell commands or WebView host objects are exposed.
-use crate::{Update, sources::Sources};
+use crate::{Update, fonts, sources::Sources};
 use anyhow::{Result, ensure};
 use std::{
     path::Path,
@@ -23,6 +23,7 @@ fn document() -> String {
     include_str!("../web/index.html")
         .replace("/*STYLE*/", include_str!("../web/style.css"))
         .replace("/*ANALYSIS*/", include_str!("../web/analysis.js"))
+        .replace("/*FONTS*/", include_str!("../web/fonts.js"))
         .replace("/*APP*/", include_str!("../web/app.js"))
 }
 
@@ -126,6 +127,47 @@ fn send(web: &ICoreWebView2, data: &impl serde::Serialize) -> Result<()> {
     Ok(())
 }
 
+// The embedded page can only persist an exact installed family or reset it.
+// Keep the list in the UI process, outside snapshots and exported HTML.
+fn font_settings(web: &ICoreWebView2, dir: &Path) -> Result<i64> {
+    let families = fonts::installed();
+    let selected = fonts::load(dir, &families);
+    let initial = serde_json::json!({
+        "font_options": families,
+        "font_family": selected.font_family,
+    });
+    let folder = dir.to_owned();
+    let handler =
+        webview2_com::WebMessageReceivedEventHandler::create(Box::new(move |sender, args| {
+            let (Some(sender), Some(args)) = (sender, args) else {
+                return Ok(());
+            };
+            let mut origin = windows::core::PWSTR::null();
+            let mut payload = windows::core::PWSTR::null();
+            unsafe {
+                args.Source(&mut origin)?;
+                if webview2_com::take_pwstr(origin) != "about:blank" {
+                    return Ok(());
+                }
+                args.WebMessageAsJson(&mut payload)?;
+            }
+            let json = webview2_com::take_pwstr(payload);
+            let Some(choice) = fonts::parse(&json, &families) else {
+                return Ok(());
+            };
+            let saved = crate::save(&folder, fonts::FILE, &choice).is_ok();
+            let _ = send(
+                &sender,
+                &serde_json::json!({"font_saved":saved,"font_family":choice.font_family}),
+            );
+            Ok(())
+        }));
+    let mut token = 0;
+    unsafe { web.add_WebMessageReceived(&handler, &mut token)? };
+    send(web, &initial)?;
+    Ok(token)
+}
+
 pub fn show(rx: &Receiver<Update>, dir: &Path) -> Result<()> {
     unsafe {
         CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
@@ -197,6 +239,7 @@ pub fn show(rx: &Receiver<Update>, dir: &Path) -> Result<()> {
         web.NavigateToString(&HSTRING::from(document()))?;
         ensure!(webview2_com::wait_with_pump(ready)?, "분석 화면 로드 실패");
         web.remove_NavigationCompleted(token)?;
+        let font_token = font_settings(&web, dir)?;
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         SetTimer(Some(hwnd), 1, 140, None);
         let mut visible = true;
@@ -230,6 +273,7 @@ pub fn show(rx: &Receiver<Update>, dir: &Path) -> Result<()> {
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
+        let _ = web.remove_WebMessageReceived(font_token);
         let _ = web.remove_DocumentTitleChanged(title_token);
         let _ = controller.Close();
     }
@@ -266,6 +310,8 @@ mod tests {
         }
         std::fs::remove_dir(dir)?;
         assert!(html.contains(include_str!("../web/analysis.js")));
+        assert!(html.contains(include_str!("../web/fonts.js")));
+        assert!(!html.contains(r#""font_options":"#));
         assert!(html.contains(r#""day_code":1"#));
         assert!(html.contains(r"\u003cBlue \u0026 Green\u003e"));
         assert!(!html.contains("test-roster.html"));

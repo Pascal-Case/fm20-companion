@@ -19,14 +19,39 @@
     <button data-page="live">실시간</button>
   </nav>
   <div class="actions">
+  <button id="fontButton" aria-label="글꼴 설정" aria-haspopup="dialog" aria-controls="fontDialog" title="글꼴 설정" disabled><b aria-hidden="true">Aa</b><span>글꼴</span></button>
   <button id="compact" aria-pressed="false" title="화면 밀도 전환"><svg width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M1 3h14M1 8h14M1 13h14M4 3v10"/></svg>컴팩트</button>
   <button id="connection" data-page="source" title="수집 상태와 자료 출처"><i></i><span id="status">연결 준비 중</span><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="10" cy="10" r="8"/><path d="M10 9v5M10 5v2"/></svg></button>
   </div>
 </header>
+<dialog id="fontDialog" aria-labelledby="fontHeading">
+  <div class="font-head">
+    <h2 id="fontHeading">글꼴 설정</h2>
+    <button id="fontClose" aria-label="닫기"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="m4 4 12 12M4 16 16 4"/></svg></button>
+  </div>
+  <div id="fontPreview" aria-label="글꼴 미리보기">
+    <small id="fontName" aria-live="polite"></small>
+    <div><b>경기 분석</b><strong>3 – 1</strong></div>
+    <p>유효 슈팅 8 <span>·</span> 패스 성공률 87.5%</p>
+  </div>
+  <label class="font-search">
+    <svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="8" cy="8" r="6"/><path d="m12.5 12.5 5 5"/></svg>
+    <input id="fontSearch" aria-label="글꼴 이름 검색" placeholder="글꼴 이름 검색" autocomplete="off" spellcheck="false" autofocus>
+    <small id="fontCount"></small>
+  </label>
+  <div id="fontList" role="radiogroup" aria-label="글꼴 선택"></div>
+  <p id="fontNotice" role="status" hidden></p>
+  <div class="font-actions">
+    <button id="fontReset">기본값으로</button>
+    <button id="fontCancel">취소</button>
+    <button id="fontApply">적용</button>
+  </div>
+</dialog>
 <div id="warning" role="status" hidden></div>
 <main id="page"><div class="empty">최근 저장본을 확인하고 있습니다.</div></main>
 <footer><span id="source"></span><span id="timing"></span></footer>
 <script>/*ANALYSIS*/
+/*FONTS*/
 /*APP*/
 /*REPORT*/</script>
 </body></html>

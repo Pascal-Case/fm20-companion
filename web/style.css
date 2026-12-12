@@ -6,7 +6,8 @@
  --ink:#f2f7ff;--text:#d6e3f2;--muted:#a4b9d0;--accent:#5ce1c6;--focus:#ffe38a;
  --home:#77b9ff;--away:#ff9488;--win:#163e3c;--loss:#512935;--warn:#45361d;
  --previous:#779abd;--gutter:clamp(16px,2.5vw,42px);--group:72px;--pad:16px;
- font:14px/1.45 "Segoe UI Variable Text","Segoe UI","Malgun Gothic",sans-serif;
+ --system-font:"Segoe UI Variable Text","Segoe UI","Malgun Gothic",sans-serif;
+ font:14px/1.45 var(--chosen-font,"Segoe UI Variable Text"),"Segoe UI","Malgun Gothic",sans-serif;
  font-variant-numeric:tabular-nums;word-break:keep-all;overflow-wrap:anywhere;color:var(--text);background:var(--base)
 }
 body{margin:0;height:100vh;display:flex;flex-direction:column;overflow:hidden}
@@ -28,7 +29,7 @@ h3{font-size:16px;letter-spacing:-.02em}
 small,.muted,.hint,.asof{font-size:12.5px;color:var(--muted)}
 header,.brand,.actions,nav,#connection,#compact,footer,.toolbar,.search,.fixture,.tabs,.vs,.line,.footnote,.legend,.guide,.list-title,.section-title,.club,.ability{display:flex;align-items:center}
 header{padding:0 var(--gutter);background:var(--side);flex-wrap:wrap;gap:4px clamp(22px,5vw,90px);min-height:62px;flex:none;border-bottom:1px solid var(--border)}
-.brand{gap:9px;font:750 20px "Segoe UI Variable Display","Segoe UI",sans-serif;letter-spacing:-.03em;color:var(--ink);white-space:nowrap}
+.brand{gap:9px;font:750 20px var(--chosen-font,"Segoe UI Variable Display"),"Segoe UI",sans-serif;letter-spacing:-.03em;color:var(--ink);white-space:nowrap}
 .brand svg{color:var(--accent)}
 .brand span{font-weight:500;color:var(--text)}
 nav{align-self:stretch;min-height:40px;gap:clamp(20px,2.4vw,44px)}
@@ -105,7 +106,7 @@ select:hover,.search:focus-within{border-color:var(--accent)}
 .competition-mark{display:block;max-width:56px;height:26px;object-fit:contain;margin-right:-4px}
 .fixture:is([data-tone=premier],[data-tone=champions]) .competition-mark{filter:brightness(0) invert(1)}
 .compact .competition-mark{height:18px;max-width:38px}
-.result{font:500 17px/1.2 "Segoe UI Variable Display","Segoe UI",sans-serif;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+.result{font:500 17px/1.2 var(--chosen-font,"Segoe UI Variable Display"),"Segoe UI",sans-serif;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
 .result span{color:var(--text)}
 .result b{font-weight:800}
 #detail{padding:clamp(16px,1.8vw,30px) var(--gutter) 30px}
@@ -356,7 +357,6 @@ th button{width:100%;min-height:34px}
 .compact .ability{margin-top:10px}
 .compact footer{min-height:25px;padding-block:3px;font-size:11.5px}
 @media(max-width:790px){
- .brand span{display:none}
  .tools{padding-inline:10px}
  .list-title{margin-bottom:2px}
  .list-title h1{font-size:16px}
@@ -536,6 +536,69 @@ button.phase[aria-pressed=true] b{color:var(--accent)}
 @media(max-width:420px){
  .tabs{gap:0 5px}
  .tabs button{font-size:11.5px}
+}
+/* Font selection stays legible even if the chosen face has unusual metrics. */
+#fontButton{display:flex;align-items:center;min-height:34px;gap:6px;font:13px/1.35 var(--system-font);color:var(--text);white-space:nowrap}
+#fontButton b{font:600 17px/1 "Segoe UI",sans-serif;letter-spacing:-.05em;color:inherit}
+#fontButton:hover,#fontClose:hover,#fontReset:hover{color:var(--accent)}
+#fontDialog{margin:auto;width:min(456px,calc(100% - 24px));max-height:calc(100dvh - 24px);padding:20px 22px 18px;border-radius:12px;border:1px solid var(--edge);background:var(--side);color:var(--text);font:14px/1.4 var(--system-font);box-shadow:0 20px 60px #0006}
+#fontDialog::backdrop{background:rgb(3 10 20 / 68%)}
+.font-head,.font-actions,.font-search,#fontPreview>div,#fontList label{display:flex;align-items:center;gap:9px}
+.font-head,#fontPreview>div{justify-content:space-between}
+.font-head h2{font-size:19px}
+#fontClose{display:grid;place-items:center;width:32px;height:32px;color:var(--muted)}
+#fontPreview{margin:12px 0 14px;padding:13px 17px;border-radius:7px;background:var(--pitch);color:var(--text);font-variant-numeric:tabular-nums}
+#fontName{display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;font:600 12.5px/1.4 var(--system-font);color:var(--accent)}
+#fontPreview b{font-size:20px}
+#fontPreview strong{font-size:26px;letter-spacing:-.02em;white-space:nowrap}
+#fontPreview p{font-size:13px}
+#fontPreview p span{padding-inline:4px;color:var(--rail)}
+.font-search{background:var(--base);border:1px solid var(--edge);border-radius:6px;padding:0 11px;color:var(--muted)}
+.font-search:focus-within{border-color:var(--accent)}
+.font-search input{flex:1;outline:none;padding:0;min-height:38px;background:transparent;border:0;color:var(--ink)}
+#fontList{height:clamp(106px,calc(100dvh - 324px),228px);position:relative;overflow:auto;overscroll-behavior:contain;margin:10px 0}
+#fontList label{cursor:pointer;border-radius:5px;min-height:38px;padding:5px 11px}
+#fontList label:hover,#fontCancel:hover{background:var(--hover)}
+#fontList input{margin:0;accent-color:var(--accent);width:15px;height:15px;flex:none}
+#fontList small{margin-left:auto;font-size:12px;white-space:nowrap}
+#fontList label:has(:checked){background:var(--selected);color:var(--accent);font-weight:650}
+#fontList label:has(:focus-visible){outline:2px solid var(--focus);outline-offset:-2px}
+#fontList input:focus-visible{outline:none}
+#fontList p{margin:24px auto;text-align:center;color:var(--muted)}
+#fontNotice{color:var(--focus);font-size:13px;margin-bottom:8px}
+.font-actions{border-top:1px solid var(--border);padding-top:14px}
+.font-actions button{border-radius:5px;padding:8px 18px;text-align:center;min-height:36px;font-weight:600}
+#fontReset{margin-right:auto;padding-inline:3px;color:var(--muted);font-size:13px}
+#fontCancel{border:1px solid var(--edge)}
+#fontApply{background:var(--accent);color:var(--base);font-weight:700}
+#fontApply:hover:not(:disabled){background:#8cecd9}
+#fontApply:focus-visible{outline-color:var(--base)}
+@media(max-width:719px){
+ #fontButton span{display:none}
+ #fontButton{min-width:28px;justify-content:center}
+}
+@media(max-width:840px){
+ .brand span{display:none}
+}
+@media(max-width:420px){
+ .actions{gap:6px}
+ #fontButton{min-width:25px}
+ #fontDialog{padding-inline:14px}
+ .font-actions button{padding-inline:14px}
+}
+@media(max-height:570px){
+ #fontDialog{padding-block:12px}
+ #fontPreview{margin:5px 0 9px;padding:8px 13px}
+ #fontPreview strong{font-size:22px}
+ #fontList{height:clamp(96px,calc(100dvh - 283px),175px);margin-block:6px}
+ #fontList label{min-height:35px}
+ .font-actions{padding-top:10px}
+}
+@media(max-height:400px){
+ #fontPreview p{display:none}
+ #fontPreview b{font-size:16px}
+ #fontPreview strong{font-size:18px}
+ #fontList{height:clamp(72px,calc(100dvh - 255px),143px)}
 }
 @media(prefers-reduced-motion:reduce){*,*::after{animation:none!important;transition:none!important}}
 @media(forced-colors:active){

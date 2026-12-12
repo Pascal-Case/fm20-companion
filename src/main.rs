@@ -3,6 +3,7 @@ mod board;
 mod capture;
 mod dashboard;
 mod fixtures;
+mod fonts;
 mod formation;
 mod history;
 mod live;
