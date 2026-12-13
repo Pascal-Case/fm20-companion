@@ -1,0 +1,59 @@
+name: Windows CI
+on:
+  pull_request:
+    branches: [develop, main]
+  push:
+    branches: [develop, 'codex/**']
+  workflow_dispatch:
+  workflow_call:
+    outputs:
+      tag:
+        value: ${{ jobs.windows.outputs.tag }}
+      artifact:
+        value: ${{ jobs.windows.outputs.artifact }}
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows x64 build, tests and ZIP
+    runs-on: windows-2025
+    timeout-minutes: 30
+    outputs:
+      tag: ${{ steps.package.outputs.tag }}
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Install locked test dependencies
+        run: npm ci --ignore-scripts --no-fund --no-audit
+      - name: Build and test Rust
+        shell: pwsh
+        run: |
+          rustup default stable-x86_64-pc-windows-msvc
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ./build.ps1
+      - name: Test analytics and the offline dashboard
+        env:
+          QA_BROWSER: 'C:\Program Files\Google\Chrome\Application\chrome.exe'
+        run: npm test
+      - name: Verify version, file list and checksums
+        shell: pwsh
+        id: package
+        run: ./package.ps1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        id: upload
+        with:
+          name: windows-x64-${{ github.run_attempt }}
+          if-no-files-found: error
+          retention-days: 7
+          path: |
+            ${{ steps.package.outputs.directory }}/assets/*.zip
+            ${{ steps.package.outputs.directory }}/assets/SHA256SUMS.txt
+            ${{ steps.package.outputs.directory }}/notes.md
