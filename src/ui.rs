@@ -152,7 +152,7 @@ pub fn show(rx: Receiver<Update>, dir: &Path) -> Result<()> {
         let hwnd = CreateWindowExW(
             WINDOW_EX_STYLE::default(),
             class,
-            w!("FM20 Companion 0.4.5  ·  기본 창"),
+            w!("FM20 Companion 0.4.7  ·  기본 창"),
             WS_OVERLAPPEDWINDOW,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
