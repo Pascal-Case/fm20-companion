@@ -1,5 +1,9 @@
 # FM20 Companion 0.4.7-beta.1
 
+[![Windows CI](https://github.com/Pascal-Case/fm20-companion/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Pascal-Case/fm20-companion/actions/workflows/ci.yml)
+[![베타 포함 최신 릴리스](https://img.shields.io/github/v/release/Pascal-Case/fm20-companion?include_prereleases&label=release)](https://github.com/Pascal-Case/fm20-companion/releases)
+[![Windows x64 다운로드](https://img.shields.io/badge/Windows_x64-ZIP-176b46)](https://github.com/Pascal-Case/fm20-companion/releases)
+
 Football Manager 2020을 플레이하면서 지난 경기와 선수단 변화를 확인하는 Windows x64용 Rust 앱입니다. 게임에 입력을 보내거나 파일을 수정하지 않습니다. 분석과 화면 표시는 PC에서 처리하며 별도의 서버나 API 키가 필요 없습니다.
 
 | 화면 | 확인할 수 있는 정보 | 갱신 시점 |
@@ -7,6 +11,20 @@ Football Manager 2020을 플레이하면서 지난 경기와 선수단 변화를
 | 경기 분석 | 대회별 경기 목록, 슈팅·유효 슈팅, 패스 성공률, 전술 변화, 득점과 출전 기록, 최근 10경기 추이 | 로컬 세이브가 갱신될 때 |
 | 선수단 | 이름 검색, 포지션, 현재 기량(CA), 잠재 기량(PA), 이전 저장본 대비 변화 | 명단 HTML 또는 세이브가 바뀔 때 |
 | 실시간 | 전광판의 팀 이름, 점수, 경기 시계, 포메이션과 통계 관측 기록 | FM 창에서 인식할 때 |
+
+## Windows x64 다운로드
+
+1. [릴리스 목록](https://github.com/Pascal-Case/fm20-companion/releases)에서 원하는 버전의 **Assets**를 열고 Windows x64 ZIP과 `SHA256SUMS.txt`를 같은 폴더에 받습니다. 베타는 **Pre-release**로 표시됩니다. 첫 공개 전에는 아래 소스 빌드를 사용하세요.
+2. 다운로드 폴더에서 PowerShell로 해당 ZIP의 해시를 대조합니다.
+
+   ```powershell
+   $expected, $file = (Get-Content -LiteralPath .\SHA256SUMS.txt -First 1) -split '  ', 2
+   if ($file -cnotmatch '^FM20-Companion-v[0-9][0-9a-z.-]*-Windows-x64\.zip$') { throw '파일 이름 확인 필요' }
+   if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $expected) { throw '체크섬 불일치' }
+   Write-Output '체크섬 일치'
+   ```
+
+3. ZIP을 새 폴더에 모두 풀고 `fm20-companion.exe`를 실행하세요. Microsoft Edge WebView2 런타임이 필요합니다. 앱 사용에는 Rust와 Node.js가 필요하지 않습니다.
 
 ## 빌드와 실행
 
@@ -118,6 +136,7 @@ Windows x64에서 PowerShell 7, Rust stable(2024 에디션 및 rustfmt 포함), 
 
 | 옵션 | 동작 |
 | --- | --- |
+| `--version` | 수집을 시작하지 않고 앱 버전을 표준 출력으로 전송 |
 | `--classic` | 기본 Windows 창으로 실행 |
 | `--once` | 창 없이 한 번 수집하고 종료 |
 | `--status` | 마지막 수집 상태를 표준 출력으로 전송 |
@@ -132,4 +151,19 @@ Windows x64에서 PowerShell 7, Rust stable(2024 에디션 및 rustfmt 포함), 
 
 빌드 스크립트는 Rust 테스트를 실행합니다. 경기 범위, 비율과 선수 식별에 대한 추가 테스트는 Node.js 22 환경에서 `node --test tests/analysis.test.cjs`로 실행할 수 있습니다. 테스트 데이터는 코드 안에서 생성하며 FM 설치나 실제 세이브가 필요하지 않습니다.
 
-화면 회귀 테스트는 Node.js에서 `playwright` 패키지와 Chromium을 사용할 수 있을 때 `node --test tests/ui.test.cjs`로 실행합니다. 환경 변수 `QA_BROWSER`에 로컬 Chrome 실행 파일 경로를 지정할 수도 있습니다. 이 테스트는 가상 경기와 선수만 사용합니다.
+화면 회귀 테스트에는 가상 경기와 선수만 사용합니다. 위 빌드를 마친 뒤 Node.js 22에서 아래 명령을 실행합니다. Chrome 경로가 다르면 `QA_BROWSER`를 변경하세요.
+
+```powershell
+npm.cmd ci --ignore-scripts
+$env:QA_BROWSER = 'C:\Program Files\Google\Chrome\Application\chrome.exe'
+npm.cmd test
+.\package.ps1
+```
+
+마지막 명령은 `target/packages` 아래 새 폴더에 Windows x64 ZIP과 체크섬을 만듭니다. ZIP의 허용 목록은 실행 파일, WebView2 로더, README, LICENSE입니다. 압축을 풀어 파일별 해시와 실행 파일 버전을 확인합니다.
+
+[변경 기록](CHANGELOG.md) · [개발 및 배포 절차](CONTRIBUTING.md) · [보안 안내](SECURITY.md)
+
+## 라이선스
+
+이 프로젝트가 작성한 코드는 [MIT 라이선스](LICENSE)를 따릅니다. Football Manager 게임 자료와 구단 엠블럼은 포함하지 않습니다. 제3자 라이브러리와 WebView2 구성 요소에는 각 권리자의 조건이 적용됩니다.

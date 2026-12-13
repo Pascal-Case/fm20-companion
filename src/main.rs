@@ -346,6 +346,10 @@ fn collect(dir: &Path, tx: mpsc::Sender<Update>, once: bool, stop: &AtomicBool) 
 }
 
 fn run() -> Result<()> {
+    if std::env::args_os().nth(1).is_some_and(|a| a == "--version") {
+        println!("{}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
     let dir = std::env::var_os("FM20_COMPANION_DATA")
         .map(PathBuf::from)
         .unwrap_or(

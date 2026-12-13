@@ -115,7 +115,7 @@ function receive(v){
   rememberMatch()
   logos=v.logos||{}
   squad=v.squad; save=v.save; games=save?.history?.matches||[]; trends=v.trends||{}
-  const title=`FM20 Companion · ${save?.history?games.length+'경기':'경기 분석 대기'} · ${squad?.players?.length??0}명`
+  const title=`FM20 Companion /*VERSION*/ · ${save?.history?games.length+'경기':'경기 분석 대기'} · ${squad?.players?.length??0}명`
   if(document.title!==title)document.title=title
   if(filters.league && !games.some(f=>f.competition===filters.league))filters.league=''
   const selected=rosterContext?.matchKey||view.pinned
