@@ -10,6 +10,7 @@ const read=name=>readFileSync(join(__dirname,'..','web',name),'utf8')
 const page=read('index.html').replace('/*STYLE*/',read('style.css'))
   .replace('/*ANALYSIS*/',read('analysis.js')).replace('/*FONTS*/',read('fonts.js')).replace('/*REPLAY*/',read('replay.js'))
   .replace('/*MATCHDAY_STYLE*/',read('matchday.css')).replace('/*MATCHDAY*/',read('matchday.js'))
+  .replace('/*REMATCH_STYLE*/',read('rematch.css')).replace('/*REMATCH*/',read('rematch.js'))
   .replace('/*APP*/',read('app.js'))
 
 function snapshot(n){
@@ -761,4 +762,252 @@ test('Matchday editions, player collection, season map and broadcast',async t=>{
     await close()
     assert.deepEqual(issues,[])
   })
+})
+
+function rematchSnapshot(){
+  const data=snapshot(16)
+  const games=data.save.history.matches
+  for(const f of games){
+    f.sides[f.us].club_uid=101
+    f.sides[1-f.us].club_uid=500+f.id
+  }
+  for(const idx of [0,15]){
+    const f=games[idx],current=idx===0
+    f.competition=current?'해오름컵':'가상 리그'
+    Object.assign(f.sides[f.us],{name:'오름 시티',score:current?2:0,shots:current?16:10,on_target:current?7:3,passes:100,completed:current?84:80})
+    Object.assign(f.sides[1-f.us],{name:'노을 FC',club_uid:202,score:current?1:2,shots:current?9:14})
+    f.goals=[{minute:10,side:1-f.us},{minute:51,side:0}]
+    if(current)f.goals.push({minute:86,side:0})
+    const names=['유시온','권지후','민강재','현도원',current?'한태오':'박태민','장승윤','서이준',current?'정민재':'이정우','진서율','강하준',current?'문도윤':'강준우']
+    const roles=['GK','DL','DC','DC','DR','MC',current?'AMC':'MC','MC','AML','AMR','ST']
+    f.lineup=roles.map((role,i)=>({
+      uid:10+i+(current && [4,7,10].includes(i)?100:0),name:names[i],started:true,played:true,
+      starting_role:role,last_role:role,goals:current && [6,10].includes(i)?1:0,assists:0,
+      shots:i===6?(current?4:1):0,on_target:current && i===6?2:0,passes:10,completed:9
+    }))
+    f.formations=[{},{}]
+    f.formations[f.us]={opening:{name:current?'4-2-3-1':'4-3-2-1',roles:roles.slice(1)},changes:[]}
+  }
+  return data
+}
+
+async function rematchPage(t,data,options={}){
+  const browser=await chromium.launch({executablePath:process.env.QA_BROWSER||undefined})
+  t.after(()=>browser.close())
+  const p=await browser.newPage({viewport:{width:1280,height:900},offline:true,locale:'ko-KR',...options})
+  p.setDefaultTimeout(2800)
+  const issues=[]
+  p.on('pageerror',e=>issues.push(e.message))
+  p.on('request',r=>issues.push(r.url()))
+  t.after(()=>assert.deepEqual(issues,[]))
+  await p.setContent(page)
+  await p.evaluate(d=>receive(d),data)
+  return p
+}
+
+test('Rematch compares across filters without moving the selected game or closing expanded metrics',async t=>{
+  const p=await rematchPage(t,rematchSnapshot())
+  await p.locator('#league').selectOption('해오름컵')
+  await p.locator('#venue').selectOption('0')
+  await p.locator('[data-metric=shots] summary').click()
+  await p.locator('#playGoals').click()
+  await p.locator('#openRematch').click()
+  assert.equal(await p.locator('.replay-controls').count(),0)
+  assert.equal(await p.locator('.game').count(),1)
+  assert.match(await p.locator('#rematch').innerText(),/저장본 전체/)
+  assert.match(await p.locator('[data-meeting="0"]').innerText(),/가상 리그/)
+  assert.deepEqual(await p.locator('#rematch .result').allTextContents(),['2 – 0','2 – 1'])
+  assert.deepEqual(await p.locator('.rm-stats tr:last-child td').allTextContents(),['80%','84%','+4%p'])
+  await p.keyboard.press('Escape')
+  assert.ok(await p.locator('[data-metric=shots]').evaluate(e=>e.open))
+  assert.equal(await p.locator('#venue').inputValue(),'0')
+  assert.equal(await p.evaluate(()=>document.activeElement.id),'openRematch')
+})
+
+test('Rematch keeps the player selected through fast switches and separates missing, substitute and unused records',async t=>{
+  const data=rematchSnapshot(),[now,...rest]=data.save.history.matches
+  now.lineup.push({...rest.at(-1).lineup[4],played:false,started:false})
+  rest.at(-1).lineup.push({...now.lineup[7],played:true,started:false})
+  const p=await rematchPage(t,data)
+  const get=s=>p.locator(s)
+  const field=id=>get('.rm-pitch [data-xi="'+id+'"]')
+  const rows=()=>get('.rm-person tbody tr').allTextContents()
+  await get('#openRematch').click()
+  assert.equal(await get('.rm-pitch button:visible').count(),11)
+  assert.match(await get('.rm-info').innerText(),/선발 변경 3명/)
+  assert.match(await get('.rm-person').innerText(),/MC → AMC/)
+  assert.ok((await rows()).includes('유효 슈팅02'))
+  const kept=await field(16).elementHandle()
+  await get('[data-meeting="0"]').press('Enter')
+  assert.equal(await field(16).locator('b').innerText(),'MC')
+  await field(14).click()
+  assert.ok((await rows()).includes('출전선발미출전'))
+  assert.ok((await rows()).includes('슈팅0—'))
+  await get('.rm-changes [data-xi="117"]').click()
+  assert.ok((await rows()).includes('출전교체선발'))
+  await get('.rm-changes [data-xi="20"]').click()
+  assert.ok((await rows()).includes('출전선발명단 미확인'))
+  await field(16).click()
+  await p.evaluate(()=>{
+    const choices=document.querySelectorAll('[data-meeting]')
+    for(let n=0;n<21;n++)choices[(n+1)%2].click()
+  })
+  assert.ok(await kept.evaluate(e=>e.isConnected && e.getAttribute('aria-pressed')==='true'))
+  assert.equal(await field(16).locator('b').innerText(),'AMC')
+  assert.equal(await get('.rm-pitch button:visible').count(),11)
+  await get('#closeRematch').click()
+  assert.ok(await get('#openRematch').isVisible())
+})
+
+test('Rematch freezes both fixtures until close, accepts the newest refresh and exits on navigation',async t=>{
+  const data=rematchSnapshot(),fresh=rematchSnapshot()
+  fresh.save.history.matches[0].sides[0].score=6
+  fresh.save.history.matches.unshift({...fresh.save.history.matches[1],date:'2024-11-05',id:55})
+  const p=await rematchPage(t,data)
+  const get=s=>p.locator(s)
+  const load=d=>p.evaluate(next=>receive(next),d)
+  await get('#openRematch').click()
+  await get('[data-meeting="0"]').click()
+  await get('.rm-pitch [data-xi="10"]').click()
+  await load(fresh)
+  assert.match(await get('#rematch').innerText(),/새 저장본 도착/)
+  assert.equal(await get('[data-meeting="1"] .result').textContent(),'2 – 1')
+  assert.equal(await get('[data-meeting="0"]').getAttribute('aria-pressed'),'true')
+  assert.equal(await p.evaluate(()=>document.activeElement.dataset.xi),'10')
+  await get('#openMatchday').click()
+  await p.keyboard.press('Escape')
+  assert.ok(await get('#rematch').isVisible())
+  await p.keyboard.press('Escape')
+  assert.equal(await get('.final .result').innerText(),'6 – 1')
+  assert.equal(await p.evaluate(()=>document.activeElement.id),'openRematch')
+  await get('#openRematch').click()
+  await get('[data-page="players"]').click()
+  await get('[data-page="match"]').click()
+  assert.equal(await get('#rematch').count(),0)
+  await get('#openRematch').click()
+  await get('[data-detail="duel"]').click()
+  assert.equal(await get('#rematch').count(),0)
+  await get('[data-detail="numbers"]').click()
+  await load(data)
+  await get('#openRematch').click()
+  const replacement=snapshot(1)
+  replacement.save.history.matches[0].id=700
+  await load(replacement)
+  await get('#playGoals').click()
+  assert.equal(await get('.replay-controls').count(),0)
+  assert.match(await get('#warning').innerText(),/새 저장본/)
+  await load(data)
+  await get('#openRematch').click()
+  await load(snapshot(1))
+  await load(snapshot(0))
+  await get('#closeRematch').click()
+  assert.equal(await get('.game').count(),0)
+  assert.match(await get('#warning').innerText(),/새 저장본/)
+  assert.equal(await p.evaluate(()=>document.activeElement.id),'league')
+})
+
+test('Rematch downgrades to accessible lists for unverified roles and partial records',async t=>{
+  const data=rematchSnapshot()
+  const games=data.save.history.matches,latest=games[0],prior=games.at(-1)
+  delete prior.formations
+  prior.lineup[0].name=latest.lineup[0].name='<Name> & Example'
+  const p=await rematchPage(t,data,{hasTouch:true}),get=s=>p.locator(s)
+  await get('#openRematch').tap()
+  assert.match(await get('#rematch').innerText(),/위치 미확인/)
+  assert.equal(await get('.rm-pitch').count(),0)
+  assert.equal(await get('.rm-list button').count(),11)
+  assert.ok((await get('.rm-list button').first().boundingBox()).height>=44)
+  await get('.rm-list button').first().tap()
+  assert.equal(await get('.rm-person h3').textContent(),'<Name> & Example')
+  assert.equal(await get('name').count(),0)
+  await get('#closeRematch').click()
+  prior.lineup.pop()
+  latest.sides[0].on_target=null
+  await p.evaluate(d=>receive(d),data)
+  await get('#openRematch').click()
+  await get('[data-meeting="0"]').click()
+  assert.equal(await get('.rm-list button').count(),10)
+  assert.doesNotMatch(await get('#rematch').innerText(),/선발 변경 [0-9]/)
+  assert.deepEqual(await get('.rm-stats tr').nth(2).locator('td').allTextContents(),['3','—','—'])
+  await get('#closeRematch').click()
+  prior.lineup=latest.lineup=[]
+  await p.evaluate(d=>receive(d),data)
+  await get('#openRematch').click()
+  assert.match(await get('#rematch').innerText(),/선수 기록이 없습니다/)
+  await get('#closeRematch').click()
+  delete latest.sides[0].club_uid
+  await p.evaluate(d=>receive(d),data)
+  assert.equal(await get('#openRematch').count(),0)
+  assert.match(await get('#sheet').innerText(),/구단 ID 미확인/)
+})
+
+test('Rematch keeps the pitch balanced, names accessible and pressure stats consistent across sizes',async t=>{
+  const data=rematchSnapshot()
+  const longName='Román de la Peña <Example> & A Very Long Surname'
+  for(const index of [0,15])data.save.history.matches[index].lineup[5].name=longName
+  const p=await rematchPage(t,data),get=s=>p.locator(s)
+  await p.emulateMedia({reducedMotion:'reduce'})
+  await get('#openRematch').click()
+  const layout=()=>get('.rm-pitch').evaluate(field=>{
+    const bounds=field.getBoundingClientRect()
+    const visible=[...field.querySelectorAll('button:not([hidden])')]
+    const occupied=visible.map(n=>n.getBoundingClientRect())
+    const centers=visible.filter(b=>b.querySelector('b').textContent==='MC').map(b=>{
+      const r=b.getBoundingClientRect()
+      return (r.left+r.width/2-bounds.left)/bounds.width
+    })
+    const overlapping=occupied.some((a,i)=>occupied.slice(0,i).some(b=>
+      Math.min(a.right,b.right)-Math.max(a.left,b.left)>1&&Math.min(a.bottom,b.bottom)-Math.max(a.top,b.top)>1))
+    return {overlapping,centers}
+  })
+  const {centers}=await layout()
+  assert.ok(Math.abs(centers[0]+centers[1]-1)<.02)
+  assert.equal(await get('.rm-stats tr').nth(3).locator('td').last().evaluate(e=>getComputedStyle(e).color),
+    await get('.gain').first().evaluate(e=>getComputedStyle(e).color))
+  for(const [width,height] of [[320,568],[760,540],[1400,900]]){
+    await p.setViewportSize({width,height})
+    assert.ok(!(await layout()).overlapping)
+    assert.ok(await get('#rematch').evaluate(e=>e.scrollWidth<=e.clientWidth+1))
+    await get('.rm-pitch [data-xi="15"]').press('Enter')
+    assert.equal(await get('.rm-person h3').textContent(),longName)
+    await get('[data-meeting="0"]').click()
+    assert.ok(!(await layout()).overlapping)
+    assert.equal(await get('.rm-pitch').evaluate(e=>e.getAnimations({subtree:true}).length),0)
+    await get('[data-meeting="1"]').click()
+  }
+  await get('#playGoals').click()
+  assert.equal(await get('#rematch').count(),0)
+  await get('#openRematch').click()
+  await get('#limit').selectOption('5')
+  assert.equal(await get('#rematch').count(),0)
+})
+
+test('Rematch honors the visible pin action when a save arrives and skips removed fixtures',async t=>{
+  const data=rematchSnapshot(),fresh=rematchSnapshot()
+  fresh.save.history.matches.unshift({...fresh.save.history.matches[1],date:'2024-11-05',id:55})
+  const p=await rematchPage(t,data)
+  const get=s=>p.locator(s)
+  const load=d=>p.evaluate(next=>receive(next),d)
+  const key=()=>get('.game[aria-pressed="true"]').getAttribute('data-match')
+  const original=await key()
+  await get('#openRematch').click()
+  await load(fresh)
+  await get('#latest').click()
+  assert.equal(await key(),original)
+  assert.equal(await get('#latest').getAttribute('aria-pressed'),'false')
+  await get('#latest').click()
+  assert.notEqual(await key(),original)
+  await load(data)
+  await get('#openRematch').click()
+  await load(snapshot(1))
+  await get('.game').nth(1).click()
+  assert.equal(await key(),original)
+  assert.match(await get('#warning').innerText(),/새 저장본/)
+  await load(data)
+  await get('#openRematch').click()
+  await load(snapshot(0))
+  await get('#latest').click()
+  assert.equal(await get('#rematch,.game').count(),0)
+  assert.equal(await p.evaluate(()=>document.activeElement.id),'league')
+  assert.match(await get('#warning').innerText(),/새 저장본/)
 })

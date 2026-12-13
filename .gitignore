@@ -18,6 +18,8 @@
 !/web/replay.js
 !/web/matchday.css
 !/web/matchday.js
+!/web/rematch.css
+!/web/rematch.js
 !/tests/
 /tests/*
 !/tests/analysis.test.cjs

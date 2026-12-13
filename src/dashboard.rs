@@ -27,6 +27,8 @@ fn document() -> String {
         .replace("/*REPLAY*/", include_str!("../web/replay.js"))
         .replace("/*MATCHDAY_STYLE*/", include_str!("../web/matchday.css"))
         .replace("/*MATCHDAY*/", include_str!("../web/matchday.js"))
+        .replace("/*REMATCH_STYLE*/", include_str!("../web/rematch.css"))
+        .replace("/*REMATCH*/", include_str!("../web/rematch.js"))
         .replace("/*APP*/", include_str!("../web/app.js"))
 }
 
@@ -317,6 +319,8 @@ mod tests {
         assert!(html.contains(include_str!("../web/replay.js")));
         assert!(html.contains(include_str!("../web/matchday.js")));
         assert!(html.contains(include_str!("../web/matchday.css")));
+        assert!(html.contains(include_str!("../web/rematch.js")));
+        assert!(html.contains(include_str!("../web/rematch.css")));
         assert!(!html.contains(r#""font_options":"#));
         assert!(html.contains(r#""day_code":1"#));
         assert!(html.contains(r"\u003cBlue \u0026 Green\u003e"));

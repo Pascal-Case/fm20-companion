@@ -81,6 +81,73 @@ const MatchAnalysis = (() => {
     return {current, samples, count:valid.length, sum, units, average, change}
   }
 
+  // A rematch uses the entire snapshot, independent of the filtered averages.
+  const validId = n => Number.isInteger(n) && n>0 && n<0xffffffff
+  const knownClubs = f => f.sides.every(s=>validId(s.club_uid)) && team(f).club_uid!==opponent(f).club_uid
+  function matchDate(d) {
+    const ms=Date.parse(d+'T00:00:00Z')
+    return Number.isFinite(ms) && new Date(ms).toISOString().slice(0,10)===d
+  }
+  function rematch(games,current) {
+    if(!current || !knownClubs(current) || !validId(team(current).id))return {reason:'구단 ID 미확인'}
+    if(!matchDate(current.date))return {reason:'경기일 미확인'}
+    let previous=null,incomplete=false,tied=false
+    for(const f of games){
+      if(team(f).id!==team(current).id || f.date>=current.date)continue
+      if(!knownClubs(f) || !matchDate(f.date)){incomplete=true;continue}
+      if(team(f).club_uid!==team(current).club_uid || opponent(f).club_uid!==opponent(current).club_uid)continue
+      if(!previous || f.date>previous.date){previous=f;tied=false}
+      else if(f.date===previous.date && f.id!==previous.id)tied=true
+    }
+    if(!previous)return {reason:incomplete?'이전 구단 기록 미확인':'이전 맞대결 없음'}
+    if(tied)return {reason:'맞대결 순서 미확인'}
+    for(const match of [previous,current]){
+      if(games.some(other=>other!==match && other.id===match.id && other.date===match.date &&
+          team(other).id===team(match).id && JSON.stringify(other)!==JSON.stringify(match)))
+        return {reason:'경기 기록 충돌'}
+    }
+    const stats=metrics.filter(m=>['shots','target','against','passRate'].includes(m.id)).map(m=>{
+      const {current:now,average,change}=compare({fixture:current,prior:[previous]},m)
+      const round=n=>n==null?null:Number(n.toFixed(1))
+      return {label:m.label,rate:!!m.denominator,against:!!m.against,before:round(average),after:round(now.value),change:round(change)}
+    })
+    return {previous,current,incomplete,stats,lineup:compareStarters(previous,current)}
+  }
+
+  const roleLines=[['DL','DC','DR'],['WBL','DM','WBR'],['ML','MC','MR'],['AML','AMC','AMR'],['ST']]
+  function starterRecords(f) {
+    const rows=f.lineup||[],byUid=new Map()
+    for(const p of rows){
+      if(!validId(p.uid))continue
+      // Neither of two conflicting appearances can be attributed safely.
+      byUid.set(p.uid,byUid.has(p.uid) || (p.started && !p.played) ? null : p)
+    }
+    for(const [uid,p] of byUid)if(!p)byUid.delete(uid)
+    const starters=[...byUid.values()].filter(p=>p.started)
+    const complete=byUid.size===rows.length && starters.length===11
+    const roles=f.formations?.[f.us]?.opening?.roles
+    const allowed=roleLines.flat()
+    const positioned=complete && Array.isArray(roles) && roles.length===10 && roles.every(r=>allowed.includes(r)) &&
+      starters.map(p=>p.starting_role).sort().join('/')===['GK',...roles].sort().join('/')
+    return {byUid,complete,positioned}
+  }
+
+  function compareStarters(previous,current) {
+    const last=starterRecords(previous),now=starterRecords(current)
+    const byUid=new Map()
+    for(const uid of [...last.byUid.keys(),...now.byUid.keys()]){
+      byUid.set(uid,{uid,before:last.byUid.get(uid),after:now.byUid.get(uid)})
+    }
+    const players=[...byUid.values()]
+    if(!last.complete || !now.complete)return {players,shared:null,hasPitch:false}
+    const shared=players.filter(p=>p.before?.started && p.after?.started)
+    const onlyBefore=players.filter(p=>p.before?.started && !p.after?.started)
+    const onlyAfter=[...now.byUid.values()].filter(p=>p.started && !last.byUid.get(p.uid)?.started).map(p=>byUid.get(p.uid))
+    const hasPitch=last.positioned && now.positioned
+    const moved=hasPitch?shared.filter(p=>p.before.starting_role!==p.after.starting_role):null
+    return {players,shared,onlyBefore,onlyAfter,moved,hasPitch}
+  }
+
   function uniqueNames(rows, field) {
     const names = new Map()
     for (const row of rows) {
@@ -286,7 +353,7 @@ const MatchAnalysis = (() => {
     })
   }
 
-  return {team, opponent, key, playerKey, scope, metrics, compare, players, scoreline, connection, fold, goalFrames, matchStory, seasonRoute, phases, observedPhases}
+  return {team, opponent, key, playerKey, scope, metrics, compare, rematch, roleLines, players, scoreline, connection, fold, goalFrames, matchStory, seasonRoute, phases, observedPhases}
 })()
 
 if (typeof module !== 'undefined') module.exports = MatchAnalysis

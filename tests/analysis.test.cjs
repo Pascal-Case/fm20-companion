@@ -279,3 +279,116 @@ test('The season map uses all competitions and breaks runs on ambiguous dates',(
   assert.equal(A.seasonRoute([]).best,-1)
   assert.deepEqual(ids(games),[6,5,4,3,2,1])
 })
+
+function encounter(day,us=0,rival=202){
+  const f=fixture(day,us,us?'League':'Cup')
+  A.team(f).club_uid=101
+  A.opponent(f).club_uid=rival
+  return f
+}
+
+test('Rematch finds the nearest earlier meeting across venues and competitions outside the window',()=>{
+  const last=encounter(4,1),current=encounter(23)
+  const games=[encounter(24),current,encounter(23),...Array.from({length:15},(_,i)=>encounter(22-i,0,444)),encounter(1),last]
+  const filtered=A.scope(games,{league:'Cup',venue:'0',limit:5},A.key(current))
+  const order=ids(games)
+  assert.equal(A.rematch(games,filtered.fixture).previous,last)
+  assert.deepEqual(ids(games),order)
+  assert.equal(A.rematch(games,last).previous.id,1)
+  assert.equal(A.rematch(games,games.at(-2)).reason,'이전 맞대결 없음')
+})
+
+test('Rematch never guesses club identity or the order of tied fixtures',()=>{
+  const current=encounter(20),old=encounter(2),unknown=encounter(9,1,null)
+  const elsewhere=encounter(11),namesake=encounter(10,1,300),otherTeam=encounter(12)
+  A.team(elsewhere).club_uid=999
+  A.team(otherTeam).id=888
+  A.opponent(namesake).name=A.opponent(current).name='United'
+  const sample=[current,elsewhere,otherTeam,namesake,unknown,{...old,date:'2024-02-19x'},old]
+  const found=A.rematch(sample,current)
+  assert.equal(found.previous,old)
+  assert.ok(found.incomplete)
+  assert.equal(A.rematch(sample,unknown).reason,'구단 ID 미확인')
+  assert.equal(A.rematch([unknown],current).reason,'이전 구단 기록 미확인')
+  assert.equal(A.rematch([old,{...old,id:55}],current).reason,'맞대결 순서 미확인')
+  assert.equal(A.rematch([old,{...old,competition:'Other'}],current).reason,'경기 기록 충돌')
+  assert.equal(A.rematch([old,{...current,id:20,us:1}],current).previous,old)
+  assert.equal(A.rematch([old,structuredClone(old)],current).previous,old)
+})
+
+test('Rematch keeps the home score order, uses our perspective for stats and rounds the difference once',()=>{
+  const a=encounter(2,1),b=encounter(12)
+  Object.assign(A.team(a),{shots:10,on_target:0,completed:2,passes:3})
+  Object.assign(A.team(b),{shots:16,on_target:7,completed:5,passes:6})
+  Object.assign(A.opponent(a),{shots:14})
+  Object.assign(A.opponent(b),{shots:9})
+  const pair=A.rematch([b,a],b)
+  assert.deepEqual(pair.stats.map(x=>[x.label,x.before,x.after,x.change]),[
+    ['슈팅',10,16,6],['유효 슈팅',0,7,7],['허용 슈팅',14,9,-5],['패스 성공률',66.7,83.3,16.7]
+  ])
+  assert.equal(A.scoreline(pair.previous).home,2)
+  A.team(a).on_target=null
+  A.team(b).passes=0
+  const missing=A.rematch([a],b).stats
+  assert.deepEqual([missing[1].before,missing[1].after,missing[1].change],[null,7,null])
+  assert.deepEqual([missing[3].before,missing[3].after,missing[3].change],[66.7,null,null])
+})
+
+function rematchXI(day,us=0){
+  const f=encounter(day,us)
+  const roles=['GK','DL','DC','DC','DR','MC','MC','MC','AML','AMR','ST']
+  f.lineup=roles.map((role,i)=>({
+    name:'Player '+i,uid:i+1,started:true,played:true,starting_role:role,
+    goals:0,assists:0,shots:2,on_target:0
+  }))
+  f.formations=[{},{}]
+  f.formations[us]={opening:{name:'4-3-2-1',roles:roles.slice(1)}}
+  return f
+}
+
+test('Rematch counts changes once, links past appearances by UID and distinguishes a changed opening role',()=>{
+  const a=rematchXI(2,1),b=rematchXI(12)
+  const lineup=()=>A.rematch([a],b).lineup
+  assert.equal(lineup().shared.length,11)
+  b.lineup[6].starting_role='AMC'
+  b.formations[0].opening.roles[5]='AMC'
+  for(const i of [4,7,10])b.lineup[i].uid+=100
+  b.lineup.push({...a.lineup[4],started:false,played:false,starting_role:null})
+  a.lineup.push({...b.lineup[7],started:false,starting_role:null})
+  const xi=lineup()
+  assert.equal(xi.shared.length,8)
+  assert.deepEqual(xi.onlyBefore.map(p=>p.uid),[5,8,11])
+  assert.deepEqual(xi.onlyAfter.map(p=>p.uid),[105,108,111])
+  assert.deepEqual(xi.moved.map(p=>p.uid),[7])
+  assert.equal(xi.onlyBefore[0].after.played,false)
+  assert.equal(xi.onlyAfter[1].before.started,false)
+  assert.equal(xi.onlyAfter[2].before,undefined)
+  assert.equal(xi.hasPitch,true)
+  for(const p of b.lineup.slice(0,11))p.uid+=200
+  assert.equal(lineup().onlyAfter.length,11)
+  assert.equal(lineup().shared.length,0)
+})
+
+test('Rematch keeps usable records when formation evidence or starters are incomplete',()=>{
+  const a=rematchXI(1),b=rematchXI(11,1)
+  const compare=()=>A.rematch([a],b)
+  b.formations[1].opening.roles[2]='ML'
+  assert.equal(compare().lineup.hasPitch,false)
+  assert.equal(compare().lineup.shared.length,11)
+  assert.equal(compare().lineup.moved,null)
+  b.formations[1]=a.formations[0]
+  b.lineup[2].starting_role=null
+  assert.equal(compare().lineup.hasPitch,false)
+  for(const damage of [f=>f.lineup.pop(),f=>f.lineup[1].played=false,
+     f=>f.lineup[1].uid=0,f=>f.lineup.push({...f.lineup[0]}),f=>delete f.lineup]){
+    const bad=rematchXI(2)
+    damage(bad)
+    const pair=A.rematch([bad],b)
+    assert.equal(pair.stats.length,4)
+    assert.equal(pair.lineup.shared,null)
+    assert.equal(pair.lineup.hasPitch,false)
+    assert.ok(pair.lineup.players.some(p=>p.uid===3&&p.after))
+  }
+  b.lineup.push({...b.lineup[3]})
+  assert.equal(compare().lineup.players.find(p=>p.uid===4).after,undefined)
+})
