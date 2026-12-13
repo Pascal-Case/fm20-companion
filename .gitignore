@@ -5,6 +5,9 @@
 !/Cargo.lock
 !/README.md
 !/build.ps1
+!/docs/
+/docs/*
+!/docs/save-analysis.md
 !/src/
 /src/*
 !/src/*.rs

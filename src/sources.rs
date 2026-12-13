@@ -148,7 +148,7 @@ impl Sources {
                 .filter(|p| {
                     prev.players
                         .iter()
-                        .any(|q| p.uid == q.uid && p.name == q.name)
+                        .any(|q| p.uid == q.uid && p.birth_year == q.birth_year)
                 })
                 .count();
             ensure!(
@@ -163,16 +163,18 @@ impl Sources {
                 s.compared_save_unix_ms = prev.compared_save_unix_ms;
                 for p in &mut s.players {
                     p.previous_ca = prev
-                        .find(&p.name)
-                        .filter(|q| p.uid == q.uid)
+                        .players
+                        .iter()
+                        .find(|q| p.uid == q.uid && p.birth_year == q.birth_year)
                         .and_then(|q| q.previous_ca);
                 }
             } else if prev.file_modified_unix_ms != s.file_modified_unix_ms {
                 s.compared_save_unix_ms = Some(prev.file_modified_unix_ms);
                 for player in &mut s.players {
                     player.previous_ca = prev
-                        .find(&player.name)
-                        .filter(|p| p.uid == player.uid)
+                        .players
+                        .iter()
+                        .find(|p| p.uid == player.uid && p.birth_year == player.birth_year)
                         .map(|p| p.ca);
                 }
                 save(dir, "previous_save_squad.json", prev)?;
@@ -196,11 +198,17 @@ impl Sources {
                 .map_err(|_| anyhow::anyhow!("세이브 처리 중단"))??;
             self.publish(dir, &src, data)?;
         }
+        let window = crate::fixtures::Window::load(dir, &src.name())?;
         if self.snapshot.as_ref().is_some_and(|s| {
             src.matches(s)
-                && s.history
+                && s.player_schema == 1
+                && s.management
                     .as_ref()
-                    .is_some_and(|h| h.schema == crate::fixtures::SCHEMA || h.warning.is_some())
+                    .is_some_and(|m| m.schema == crate::management::SCHEMA)
+                && s.history.as_ref().is_some_and(|h| {
+                    h.schema == crate::fixtures::SCHEMA
+                        && h.from.as_deref() == window.as_ref().and_then(|w| w.for_team(h.team_id))
+                })
         }) {
             self.state.save_status = "저장 기준".into();
             return Ok(());
@@ -221,14 +229,14 @@ impl Sources {
         };
         self.state.save_status = "세이브 분석 중".into();
         if once {
-            let data = savegame::read(&src, &base)?;
+            let data = savegame::read(&src, &base, window)?;
             self.publish(dir, &src, data)?;
             self.state.save_status = "저장 기준".into();
         } else {
             self.job = Some(
                 thread::Builder::new()
                     .name("fm20-save".into())
-                    .spawn(move || savegame::read(&src, &base))?,
+                    .spawn(move || savegame::read(&src, &base, window))?,
             );
         }
         Ok(())

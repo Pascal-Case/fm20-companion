@@ -1,4 +1,4 @@
-# FM20 Companion 0.4.7-beta.1
+# FM20 Companion 0.4.8-beta.1
 
 [![Windows CI](https://github.com/Pascal-Case/fm20-companion/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Pascal-Case/fm20-companion/actions/workflows/ci.yml)
 [![베타 포함 최신 릴리스](https://img.shields.io/github/v/release/Pascal-Case/fm20-companion?include_prereleases&label=release)](https://github.com/Pascal-Case/fm20-companion/releases)
@@ -14,7 +14,7 @@ Football Manager 2020을 플레이하면서 지난 경기와 선수단 변화를
 
 ## Windows x64 다운로드
 
-1. [릴리스 목록](https://github.com/Pascal-Case/fm20-companion/releases)에서 원하는 버전의 **Assets**를 열고 Windows x64 ZIP과 `SHA256SUMS.txt`를 같은 폴더에 받습니다. 베타는 **Pre-release**로 표시됩니다. 첫 공개 전에는 아래 소스 빌드를 사용하세요.
+1. [릴리스 목록](https://github.com/Pascal-Case/fm20-companion/releases)에서 원하는 버전의 **Assets**를 열고 Windows x64 ZIP과 `SHA256SUMS.txt`를 같은 폴더에 받습니다. 베타는 **Pre-release**로 표시됩니다.
 2. 다운로드 폴더에서 PowerShell로 해당 ZIP의 해시를 대조합니다.
 
    ```powershell
@@ -128,6 +128,12 @@ Windows x64에서 PowerShell 7, Rust stable(2024 에디션 및 rustfmt 포함), 
 - 실시간 인식에는 Direct3D 11과 Windows 한국어 OCR이 필요합니다. 전광판은 1920×1080 해상도와 UI 배율 100% 기준입니다. 스킨에 따라 글자나 점수를 잘못 읽을 수 있고, 창을 최소화하면 화면 수집이 중단될 수 있습니다.
 - 화면에서 관측한 점수와 저장본의 경기 기록은 구분해 보관합니다. 실시간으로 읽은 값은 잠정치입니다.
 
+## 세이브 분석용 JSON
+
+같은 경력의 선수단 HTML과 로컬 세이브를 준비한 뒤 앱 폴더에서 PowerShell로 `.\fm20-companion.exe --analyze-save`를 실행하세요. 대시보드를 열지 않고 최신 저장본을 읽어 `save_analysis.json` 경로를 출력합니다. 이 명령은 수집기 캐시와 이력 DB를 변경하지 않습니다. 실패하면 이전 파일이 남으므로 종료 코드와 저장 기준일을 확인하세요.
+
+선수 능력치와 소속 후보, 경기 통계, 전술과 세트피스, 슈팅·득실점 기록, 훈련과 멘토링, 사기와 부상 기록이 포함됩니다. 일부 이름과 경로는 추정값입니다. [분석 필드와 수집 시작일 설정](https://github.com/Pascal-Case/fm20-companion/blob/v0.4.8-beta.1/docs/save-analysis.md)에서 항목별 한계를 확인하세요.
+
 ## 로컬 데이터와 개인정보
 
 기본 출력 폴더는 `%LOCALAPPDATA%\FM20Companion`입니다. 다른 경력을 분리하려면 앱을 실행하기 전에 `FM20_COMPANION_DATA` 환경 변수를 빈 폴더로 지정하세요. 이 설정은 출력 위치만 바꿉니다.
@@ -140,6 +146,7 @@ Windows x64에서 PowerShell 7, Rust stable(2024 에디션 및 rustfmt 포함), 
 | `--classic` | 기본 Windows 창으로 실행 |
 | `--once` | 창 없이 한 번 수집하고 종료 |
 | `--status` | 마지막 수집 상태를 표준 출력으로 전송 |
+| `--analyze-save` | [세이브 분석용 JSON](#세이브-분석용-json)에 선수·경기·전술·훈련·부상 정보를 저장 |
 | `--export` | 마지막으로 가져온 선수와 경기 자료를 출력 폴더의 `analysis.html`로 저장 |
 | `--trace-match` | 전광판 진단용으로 인식된 단어와 좌표를 로컬에 추가 기록 |
 
