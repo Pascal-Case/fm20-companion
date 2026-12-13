@@ -288,7 +288,8 @@ function matchDetail(){
  })
  $('detail').innerHTML=`<div class="board">
  ${pitch}
- <div class="board-head"><div class="fixture" data-tone="${competitionLabel(f.competition).tone}">${badge('competitions',f.competition_uid)}${esc(f.competition)}<span>${fmtDate(f.date)}</span></div>
+ <div class="board-head"><button id="openMatchday" aria-haspopup="dialog" aria-controls="matchday" title="신문 1면 · 선수 카드 · 시즌 노선도 · 10초 뉴스">
+ <svg aria-hidden="true" viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 17a2 2 0 0 1-2-2V6h3m-1 11h12a2 2 0 0 0 2-2V3H6v12a2 2 0 0 1-2 2Z"/><path d="M8.5 7h7m-7 3h7m-7 3h4"/></svg>매치데이</button><div class="fixture" data-tone="${competitionLabel(f.competition).tone}">${badge('competitions',f.competition_uid)}${esc(f.competition)}<span>${fmtDate(f.date)}</span></div>
  ${frames.length?GoalReplay.trigger:''}</div>
  <div class="scores">${crest(f.sides[0],0)}<div class="final"><div>${score(f)}</div><small>경기 종료</small></div>${crest(f.sides[1],1)}</div>
  <div class="board-foot">${goals.length?`<div id="scorers" class="scorers${showGoals?' expanded':''}">${strikes.join('')}</div>`:''}</div></div>`
@@ -507,7 +508,7 @@ function playerTable(){
  })
  const cols=smallTable.matches?[columns[0],['appearances','출전'],...columns.slice(8),...columns.slice(2,5),columns[1],...columns.slice(5,8)]:columns
  const cell=(p,k)=>{
-  if(k==='name')return `<button data-select="${p.key}">${esc(p.name)}</button>`
+  if(k==='name')return `<button data-select="${p.key}" aria-haspopup="dialog" title="선수 카드 보기">${esc(p.name)}</button>`
   if(k==='ca')return `<b>${num(p.ca)}</b>`
   if(k==='change')return delta(p.change)
   if(k==='named')return p.named||'—'
@@ -575,7 +576,7 @@ function infoPlayer(){
  const selected=f?`<section class="appearance">
  <h3>${esc(opponent(f).name)} <small>${fmtDate(f.date)} · ${versus(f)}</small></h3>
  ${line('출전',position(a))}${a?.played?line('위치 · 교체',roles(a)):''}${stats}${a?line('당시 체/경',pct(a.condition)):''}</section>`:''
- $('player').innerHTML=`<div class="bio"><h2 id="profileName" tabindex="-1">${esc(p.name)}</h2><p>${label}</p>
+ $('player').innerHTML=`<div class="bio"><h2><button id="profileName" aria-haspopup="dialog" aria-controls="matchday">${esc(p.name)} <span>카드 보기</span></button></h2><p>${label}</p>
  ${rosterContext?'':ability}</div>
  <div class="profile">${rosterContext?back:'<button id="backList">'+arrow+'선수 목록으로 돌아가기</button>'}
  ${selected}${rosterContext?ability:back}
@@ -819,6 +820,10 @@ document.addEventListener('click',e=>{
  if(!b)return
  const d=b.dataset
  if(d.page)return navigate(d.page)
+ if(b.id==='openMatchday'||b.id==='profileName'){
+  GoalReplay.close(false)
+  return Matchday.open(view.fixture,games,b.id==='profileName'?selectedRow?.p:null,b)
+ }
  if(b.id==='compact')return density(b.getAttribute('aria-pressed')!=='true')
  if(b.id==='backCompare')return backCompare()
  if(b.id==='backMatch')return backToMatch()
@@ -880,6 +885,7 @@ document.addEventListener('click',e=>{
  }
  if(d.select){
   selectPlayer(tableRows.find(row=>row.p.key===d.select))
+  if(b.tagName==='BUTTON')return Matchday.open(view.fixture,games,selectedRow?.p,b)
   openProfile()
  }
  if(d.jump)jump(d.jump)
@@ -891,7 +897,7 @@ document.addEventListener('click',e=>{
  }
 })
 document.addEventListener('keydown',e=>{
- if($('fontDialog').open||e.isComposing||e.altKey||e.metaKey||e.ctrlKey)return
+ if($('fontDialog').open||$('matchday').open||e.isComposing||e.altKey||e.metaKey||e.ctrlKey)return
  if(e.key==='Escape'){
   if(GoalReplay.close(true)){e.preventDefault();return}
   if(page==='players' && rosterContext && e.target.id!=='query')backToMatch()

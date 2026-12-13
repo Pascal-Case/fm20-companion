@@ -16,6 +16,8 @@
 !/web/analysis.js
 !/web/fonts.js
 !/web/replay.js
+!/web/matchday.css
+!/web/matchday.js
 !/tests/
 /tests/*
 !/tests/analysis.test.cjs

@@ -171,6 +171,77 @@ const MatchAnalysis = (() => {
     return f.sides.every((s,i)=>s.score===score[i])?frames:[]
   }
 
+  // Report only changes in the score that can be reconstructed from the save.
+  // A single timestamp may contain two goals, so the story uses complete frames.
+  function matchStory(f){
+    const frames=goalFrames(f)
+    const [home,away]=f.sides
+    const winner=home.score===away.score?null:home.score>away.score?0:1
+    const swing=winner===null?frames.at(-1):frames.findLast((step,i)=>{
+      const previous=frames[i-1]?.score||[0,0]
+      return step.score[winner]>step.score[1-winner] && previous[winner]<=previous[1-winner]
+    })
+    const time=swing?String(swing.minute)+(swing.added?'+'+swing.added:'')+'′':''
+    const stats=[['유효 슈팅','on_target'],['슈팅','shots'],['패스 성공','completed']]
+      .map(([name,k])=>({name,values:f.sides.map(s=>s[k])}))
+    const metric=stats.find(x=>x.values.every(Number.isFinite) && x.values[0]!==x.values[1])
+        ||stats.find(x=>x.values.every(Number.isFinite))||stats[1]
+    const publication=new Date(f.date+'T00:00:00Z')
+    publication.setUTCDate(publication.getUTCDate()+1)
+    const issue=Number.isNaN(publication.getTime())?null:publication.toISOString().slice(0,10)
+    function edition(side){
+      const club=f.sides[side],other=f.sides[1-side]
+      const diff=club.score-other.score
+      const gap=Math.max(0,...frames.map(s=>s.score[1-side]-s.score[side]))
+      const lead=Math.max(0,...frames.map(s=>s.score[side]-s.score[1-side]))
+      const late=swing?.minute>=90 && swing.goals.length===1
+      let headline
+      if(diff>0)headline=gap?gap+'골 차를 뒤집다'
+        :late?'90분 이후에 터진 결승골'
+        :diff>=3?diff+'골 차 완승'
+        :other.score===0?'무실점으로 거둔 승리':'끝내 웃었다, '+diff+'골 차 승리'
+      else if(diff<0)headline=lead?lead+'골 앞서고도 놓친 승리'
+        :late?'90분 이후에 내준 결승골'
+        :club.score===0?'끝내 열리지 않은 골문':diff<=-3?'무너진 수비, '+other.score+'실점':'한 끗이 아쉬웠던 패배'
+      else if(!club.score)headline=club.shots>0?'슈팅 '+club.shots+'번, 골은 없었다':'실점 없이 끝난 무승부'
+      else headline=swing?.side===side?'따라붙었다, 값진 동점골':swing?.side===1-side?'마지막 동점골에 막힌 승리':'승부를 가르지 못한 '+club.score*2+'골'
+      const star=side===f.us && f.lineup?.filter(p=>p.played && p.goals>=2 && p.goals<=club.score)
+        .sort((a,b)=>b.goals-a.goals)[0]
+      if(star && diff>0 && !gap)headline=star.name+' '+(star.goals===3?'해트트릭':star.goals+'골')+', '+diff+'골 차 승리'
+      if(side!==f.us && !diff && !club.score)headline='실점은 없었지만, 득점도 없었다'
+      let detail
+      if(swing){
+        const scorer=swing.goals[0].scorer
+        const subject=swing.side===side?'우리 팀':'상대 팀'
+        detail=time+' '+(swing.goals.length>1
+          ?'양 팀 합계 '+swing.goals.length+'골이 같은 시각에 기록됐다.'
+          :subject+'의 '+swing.label+(scorer?' ('+scorer+')':'')+'.')
+        detail+=' 홈 기준 스코어는 '+swing.score.join('–')+'.'
+      }else detail=club.score+other.score===0?'양 팀 모두 득점 없이 경기를 마쳤다.':'득점 순서를 확인할 수 없어 최종 점수만 실었다.'
+      const numbers=[]
+      if(Number.isFinite(club.shots))numbers.push('슈팅 '+club.shots+'회')
+      if(Number.isFinite(club.on_target))numbers.push('유효 슈팅 '+club.on_target+'회')
+      if(club.passes>0 && Number.isFinite(club.completed))numbers.push('패스 성공률 '+(club.completed*100/club.passes).toFixed(1)+'%')
+      return {headline,detail,numbers:numbers.join(', ')||'세부 기록 미확인'}
+    }
+    return {issue,editions:[edition(0),edition(1)],stats,metric,swing,time,winner}
+  }
+
+  function seasonRoute(games){
+    const sorted=[...games].sort((a,b)=>a.date.localeCompare(b.date))
+    const lines=[...new Set(sorted.map(g=>g.competition))]
+    let best=-1,run=0
+    const stops=[]
+    for(const [i,game] of sorted.entries()){
+      const ambiguous=sorted[i-1]?.date===game.date || sorted[i+1]?.date===game.date
+      const result=scoreline(game).verdict
+      run=!ambiguous && result==='승'?run+1:0
+      if(run>(stops[best]?.run||0))best=i
+      stops.push({game,result,run,ambiguous,line:lines.indexOf(game.competition)})
+    }
+    return {stops,lines,best}
+  }
+
   function phases(f,side){
     const timeline=f.formations?.[side]
     const rows=[],unassigned=[]
@@ -215,7 +286,7 @@ const MatchAnalysis = (() => {
     })
   }
 
-  return {team, opponent, key, playerKey, scope, metrics, compare, players, scoreline, connection, fold, goalFrames, phases, observedPhases}
+  return {team, opponent, key, playerKey, scope, metrics, compare, players, scoreline, connection, fold, goalFrames, matchStory, seasonRoute, phases, observedPhases}
 })()
 
 if (typeof module !== 'undefined') module.exports = MatchAnalysis

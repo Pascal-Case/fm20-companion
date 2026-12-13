@@ -239,3 +239,43 @@ test('No replay for missing or inconsistent scores and uncertain clocks',()=>{
   assert.equal(steps.at(-1).label,'추가골')
   assert.deepEqual(steps.at(-1).score,[10,0])
 })
+
+test('Opposite editions share a final result and a confirmed turning point',()=>{
+  const game=fixture(1)
+  game.goals=[{minute:7,side:0},{minute:78,side:1},{minute:90,added:3,side:1,scorer:'Example'}]
+  const story=A.matchStory(game)
+  assert.equal(story.time,'90+3′')
+  assert.equal(story.winner,1)
+  assert.match(story.editions[0].headline,/놓친/)
+  assert.match(story.editions[1].headline,/뒤집다/)
+  assert.match(story.editions[0].detail,/상대 팀/)
+  assert.match(story.editions[1].detail,/우리 팀/)
+  game.goals=[{minute:2,side:1},{minute:6,side:1},{minute:88,side:0}]
+  assert.equal(A.matchStory(game).time,'2′')
+  game.goals=[]
+  assert.equal(A.matchStory(game).swing,undefined)
+  for(const team of game.sides)Object.assign(team,{score:0,on_target:null,shots:0,passes:0,completed:0})
+  const draw=A.matchStory(game)
+  assert.equal(draw.winner,null)
+  assert.match(draw.editions[game.us].headline,/무승부/)
+  assert.match(draw.editions[1-game.us].headline,/득점도 없었다/)
+  assert.equal(A.matchStory({...game,date:'2024-02-28'}).issue,'2024-02-29')
+  assert.equal(A.matchStory({...game,date:'2024-12-31'}).issue,'2025-01-01')
+  assert.doesNotMatch(draw.editions[0].numbers,/패스 성공률|유효 슈팅/)
+  assert.equal(draw.metric.name,'슈팅')
+})
+
+test('The season map uses all competitions and breaks runs on ambiguous dates',()=>{
+  const games=sequence(6)
+  for(const f of games)f.sides[f.us].score=3
+  games[1].competition='Test Cup'
+  games[3].date=games[2].date
+  const route=A.seasonRoute(games)
+  assert.equal(route.lines.length,2)
+  assert.equal(route.stops[0].game,games.at(-1))
+  assert.equal(route.stops.at(-1).game,games[0])
+  assert.deepEqual(route.stops.map(s=>s.run),[1,2,0,0,1,2])
+  assert.equal(route.stops[route.best].run,2)
+  assert.equal(A.seasonRoute([]).best,-1)
+  assert.deepEqual(ids(games),[6,5,4,3,2,1])
+})
