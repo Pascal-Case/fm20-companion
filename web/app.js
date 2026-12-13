@@ -80,7 +80,7 @@ const arrow='<svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hi
 
 function setScope(pinned, receiving=false) {
  const next=A.scope(games,filters,pinned)
- if(receiving && pinned && !next.pinned){
+ if(pinned && !next.pinned){
   notice='새 저장본에서 선택한 경기를 찾지 못했습니다.'
  }else if(!receiving)notice=''
  view=next
@@ -106,6 +106,7 @@ function rememberMatch(){
 
 function receive(v){
  if('font_options' in v || 'font_saved' in v)return FontPicker.receive(v)
+ if(Rematch.defer(v))return
  if(v.static)offline=true
  if('squad' in v){
   // Keep the original input and composition session alive across WebView messages.
@@ -114,7 +115,7 @@ function receive(v){
   rememberMatch()
   logos=v.logos||{}
   squad=v.squad; save=v.save; games=save?.history?.matches||[]; trends=v.trends||{}
-  const title=`FM20 Companion · ${save?.history?games.length+'경기':'경기 분석 대기'} · ${squad?.players?.length??0}명`
+  const title=`FM20 Companion /*VERSION*/ · ${save?.history?games.length+'경기':'경기 분석 대기'} · ${squad?.players?.length??0}명`
   if(document.title!==title)document.title=title
   if(filters.league && !games.some(f=>f.competition===filters.league))filters.league=''
   const selected=rosterContext?.matchKey||view.pinned
@@ -288,11 +289,17 @@ function matchDetail(){
  })
  $('detail').innerHTML=`<div class="board">
  ${pitch}
- <div class="board-head"><div class="fixture" data-tone="${competitionLabel(f.competition).tone}">${badge('competitions',f.competition_uid)}${esc(f.competition)}<span>${fmtDate(f.date)}</span></div>
+ <div class="board-head"><button id="openMatchday" aria-haspopup="dialog" aria-controls="matchday" title="신문 1면 · 선수 카드 · 시즌 노선도 · 10초 뉴스">
+ <svg aria-hidden="true" viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 17a2 2 0 0 1-2-2V6h3m-1 11h12a2 2 0 0 0 2-2V3H6v12a2 2 0 0 1-2 2Z"/><path d="M8.5 7h7m-7 3h7m-7 3h4"/></svg>매치데이</button><div class="fixture" data-tone="${competitionLabel(f.competition).tone}">${badge('competitions',f.competition_uid)}${esc(f.competition)}<span>${fmtDate(f.date)}</span></div>
  ${frames.length?GoalReplay.trigger:''}</div>
  <div class="scores">${crest(f.sides[0],0)}<div class="final"><div>${score(f)}</div><small>경기 종료</small></div>${crest(f.sides[1],1)}</div>
  <div class="board-foot">${goals.length?`<div id="scorers" class="scorers${showGoals?' expanded':''}">${strikes.join('')}</div>`:''}</div></div>`
- if(frames.length)$('playGoals').onclick=()=>GoalReplay.start($('playGoals'),frames)
+ if(frames.length)$('playGoals').onclick=()=>{
+  Rematch.close(false)
+  const trigger=$('playGoals')
+  if(!trigger || !view.fixture || A.key(view.fixture)!==A.key(f))return focusControl($('league'))
+  GoalReplay.start(trigger,view.fixture===f?frames:A.goalFrames(view.fixture))
+ }
  loadBadges($('detail'))
  const tabs=[['numbers','주요 지표'],['duel','양 팀 비교'],['tactics','전술'],['lineup','선수 기록'],['form','최근 흐름']]
  $('detail').insertAdjacentHTML('beforeend',`
@@ -330,12 +337,13 @@ function sampleRow(x,rate,selected=false){
  ${selected?`<b>${name}</b>`:`<button data-match="${esc(A.key(f))}">${name}</button>`}
  <span>${rate&&!x.reason?`${x.n} / ${x.d}`:''}</span><strong>${value}</strong></div>`
 }
+const metricTone=(change,against)=>!change?'neutral':(against?-change:change)>0?'gain':'loss'
 function metricRow(metric){
  const {current,samples,count,sum,units,average,change}=A.compare(view,metric)
  const rate=!!metric.denominator,unit=metric.unit||'회'
  const diff=change==null?null:Number(change.toFixed(1))
  const deltaText=diff==null?'—':`${diff>0?'+':''}${diff.toFixed(1)}${rate?'%p':unit}`
- const tone=!diff?'neutral':(metric.against?-diff:diff)>0?'gain':'loss'
+ const tone=metricTone(diff,metric.against)
  const timeline=[...samples].reverse().concat(current)
  const max=Math.max(1,...timeline.map(x=>x.value??0))
  const bars=timeline.map(x=>`<i class="${x.reason?'missing':''}" style="height:${x.reason||!x.value?2:Math.max(3,Math.round(x.value/max*24))}px"></i>`).join('')
@@ -355,14 +363,16 @@ function numbers(f){
  const n=view.prior.length
  const subtitle=n?`직전 ${n}경기와 비교`:'이전 경기 없음'
  const groups=['공격','수비','효율']
+ const pair=A.rematch(games,f)
  const paths=['M4 16 16 4M6 4h10v10M4 10l6-6M10 16l6-6','M10 2 17 5v5q0 5-7 8-7-3-7-8V5Z M7 10l2 2 4-5','M2 15h3V9H2zM9 15h3V6H9zM16 15h2V3h-2z']
  $('sheet').innerHTML=`<div class="section-title"><h3>${esc(team(f).name)} <span>${subtitle}</span></h3>
- <span>지표를 펼치면 경기별 기록이 보입니다.</span></div>
+ <div class="rm-entry"><small>지표를 펼쳐 경기별 기록 보기</small>${Rematch.entry(pair)}</div></div>
  <div class="metric-grid metric-head"><span>지표</span><span>이전 → 이번</span><span>이번</span>
  <span>직전 평균</span><span>차이</span><span>유효 / 전체</span></div>
  ${groups.map((group,i)=>`<section class="metric-group"><h4><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${paths[i]}"/></svg>${group}</h4>
  <div>${A.metrics.filter(m=>m.group===group).map(metricRow).join('')}</div></section>`).join('')}
  <p class="muted">직전 평균은 선택 경기를 제외한 유효 경기 기준입니다. 비율은 합산해 계산합니다. 승부차기는 별도로 판독하지 않습니다.</p>`
+ if(pair.previous)$('openRematch').onclick=()=>Rematch.open(pair)
 }
 function duel(f){
  const [h,a]=f.sides
@@ -381,7 +391,7 @@ function roles(a){
 }
 function formationPitch(shape,title,side){
  if(!shape)return `<div class="shape-field missing">${esc(title)} · 배치 미확인</div>`
- const groups=[['DL','DC','DR'],['WBL','DM','WBR'],['ML','MC','MR'],['AML','AMC','AMR'],['ST']]
+ const groups=A.roleLines
  const dot=(x,y,role)=>`<g transform="translate(${x} ${y})"><circle r="11"/><text y="3">${esc(role)}</text></g>`
  const rows=groups.map((names,i)=>{
   const line=names.flatMap(name=>shape.roles.filter(role=>name===role))
@@ -507,7 +517,7 @@ function playerTable(){
  })
  const cols=smallTable.matches?[columns[0],['appearances','출전'],...columns.slice(8),...columns.slice(2,5),columns[1],...columns.slice(5,8)]:columns
  const cell=(p,k)=>{
-  if(k==='name')return `<button data-select="${p.key}">${esc(p.name)}</button>`
+  if(k==='name')return `<button data-select="${p.key}" aria-haspopup="dialog" title="선수 카드 보기">${esc(p.name)}</button>`
   if(k==='ca')return `<b>${num(p.ca)}</b>`
   if(k==='change')return delta(p.change)
   if(k==='named')return p.named||'—'
@@ -575,7 +585,7 @@ function infoPlayer(){
  const selected=f?`<section class="appearance">
  <h3>${esc(opponent(f).name)} <small>${fmtDate(f.date)} · ${versus(f)}</small></h3>
  ${line('출전',position(a))}${a?.played?line('위치 · 교체',roles(a)):''}${stats}${a?line('당시 체/경',pct(a.condition)):''}</section>`:''
- $('player').innerHTML=`<div class="bio"><h2 id="profileName" tabindex="-1">${esc(p.name)}</h2><p>${label}</p>
+ $('player').innerHTML=`<div class="bio"><h2><button id="profileName" aria-haspopup="dialog" aria-controls="matchday">${esc(p.name)} <span>카드 보기</span></button></h2><p>${label}</p>
  ${rosterContext?'':ability}</div>
  <div class="profile">${rosterContext?back:'<button id="backList">'+arrow+'선수 목록으로 돌아가기</button>'}
  ${selected}${rosterContext?ability:back}
@@ -735,6 +745,7 @@ function restoreRoster(){
  }
 }
 function navigate(next){
+ Rematch.close(false)
  if(page==='match')rememberMatch()
  if(page==='players' && rosterContext){
   restoreRoster()
@@ -771,6 +782,7 @@ function jump(key){
  if(narrow.matches)($('backCompare')||$('detail')).scrollIntoView({block:'start'})
 }
 function backCompare(){
+ Rematch.close(false)
  const state=trail.pop()
  if(!state)return
  Object.assign(filters,state.filters)
@@ -806,6 +818,7 @@ function openProfile(){
  focusControl($('profileName'))
 }
 function chooseGame(b){
+ Rematch.close(false)
  previousMatch=null
  setScope(b.dataset.match)
  updateSelection()
@@ -819,6 +832,10 @@ document.addEventListener('click',e=>{
  if(!b)return
  const d=b.dataset
  if(d.page)return navigate(d.page)
+ if(b.id==='openMatchday'||b.id==='profileName'){
+  GoalReplay.close(false)
+  return Matchday.open(view.fixture,games,b.id==='profileName'?selectedRow?.p:null,b)
+ }
  if(b.id==='compact')return density(b.getAttribute('aria-pressed')!=='true')
  if(b.id==='backCompare')return backCompare()
  if(b.id==='backMatch')return backToMatch()
@@ -845,7 +862,10 @@ document.addEventListener('click',e=>{
   return focusControl($('league'))
  }
  if(b.id==='latest'){
-  setScope(view.pinned?null:A.key(view.fixture))
+  const pin=view.pinned?null:A.key(view.fixture)
+  Rematch.close(false)
+  if(!view.fixture || (pin && pin!==A.key(view.fixture)))return focusControl($('league'))
+  setScope(pin)
   previousMatch=null
   render()
   status()
@@ -866,6 +886,7 @@ document.addEventListener('click',e=>{
   return
  }
  if(d.detail){
+  Rematch.close(false)
   detail=d.detail
   matchDetail()
   focusControl(document.querySelector('[data-detail="'+detail+'"]'))
@@ -880,6 +901,7 @@ document.addEventListener('click',e=>{
  }
  if(d.select){
   selectPlayer(tableRows.find(row=>row.p.key===d.select))
+  if(b.tagName==='BUTTON')return Matchday.open(view.fixture,games,selectedRow?.p,b)
   openProfile()
  }
  if(d.jump)jump(d.jump)
@@ -891,9 +913,9 @@ document.addEventListener('click',e=>{
  }
 })
 document.addEventListener('keydown',e=>{
- if($('fontDialog').open||e.isComposing||e.altKey||e.metaKey||e.ctrlKey)return
+ if($('fontDialog').open||$('matchday').open||e.isComposing||e.altKey||e.metaKey||e.ctrlKey)return
  if(e.key==='Escape'){
-  if(GoalReplay.close(true)){e.preventDefault();return}
+  if(Rematch.close(true)||GoalReplay.close(true)){e.preventDefault();return}
   if(page==='players' && rosterContext && e.target.id!=='query')backToMatch()
   else if(page==='match' && trail.length && e.target.tagName!=='SELECT')backCompare()
  }
@@ -905,12 +927,14 @@ document.addEventListener('keydown',e=>{
  if(!(next instanceof HTMLButtonElement))return
  e.preventDefault()
  chooseGame(next)
- focusControl(next)
+ focusControl(next.isConnected?next:$('gameList').querySelector('[aria-pressed=true]')||$('league'))
 })
 document.addEventListener('change',e=>{
  const id=e.target.id
  if(['league','venue','limit'].includes(id)){
+  Rematch.close(false)
   filters[id]=id==='limit'?Number(e.target.value):e.target.value
+  if(id==='league' && !games.some(g=>g.competition===filters.league))filters.league=''
   changeRange()
   focusControl($(id))
  }

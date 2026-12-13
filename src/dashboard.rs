@@ -25,7 +25,12 @@ fn document() -> String {
         .replace("/*ANALYSIS*/", include_str!("../web/analysis.js"))
         .replace("/*FONTS*/", include_str!("../web/fonts.js"))
         .replace("/*REPLAY*/", include_str!("../web/replay.js"))
+        .replace("/*MATCHDAY_STYLE*/", include_str!("../web/matchday.css"))
+        .replace("/*MATCHDAY*/", include_str!("../web/matchday.js"))
+        .replace("/*REMATCH_STYLE*/", include_str!("../web/rematch.css"))
+        .replace("/*REMATCH*/", include_str!("../web/rematch.js"))
         .replace("/*APP*/", include_str!("../web/app.js"))
+        .replace("/*VERSION*/", env!("CARGO_PKG_VERSION"))
 }
 
 // Export never copies raw OCR lines, internal candidates or personal file paths.
@@ -187,7 +192,11 @@ pub fn show(rx: &Receiver<Update>, dir: &Path) -> Result<()> {
         let hwnd = CreateWindowExW(
             Default::default(),
             class,
-            w!("FM20 Companion  ·  경기 분석과 선수단"),
+            &HSTRING::from(concat!(
+                "FM20 Companion ",
+                env!("CARGO_PKG_VERSION"),
+                " · 경기 분석과 선수단"
+            )),
             WS_OVERLAPPEDWINDOW,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
@@ -313,6 +322,12 @@ mod tests {
         assert!(html.contains(include_str!("../web/analysis.js")));
         assert!(html.contains(include_str!("../web/fonts.js")));
         assert!(html.contains(include_str!("../web/replay.js")));
+        assert!(html.contains(include_str!("../web/matchday.js")));
+        assert!(html.contains(include_str!("../web/matchday.css")));
+        assert!(html.contains(include_str!("../web/rematch.js")));
+        assert!(html.contains(include_str!("../web/rematch.css")));
+        assert!(html.contains(concat!("FM20 Companion ", env!("CARGO_PKG_VERSION"))));
+        assert!(!html.contains("/*VERSION*/"));
         assert!(!html.contains(r#""font_options":"#));
         assert!(html.contains(r#""day_code":1"#));
         assert!(html.contains(r"\u003cBlue \u0026 Green\u003e"));

@@ -1,0 +1,89 @@
+.rm-entry,.rm-toolbar,.rm-heading,.rm-heading>span,#closeRematch,#openRematch{display:flex;align-items:center;gap:8px}
+.rm-entry,.rm-toolbar{flex-wrap:wrap;justify-content:space-between}
+.rm-entry small,#rematch small{color:var(--muted);font-size:12px}
+.rm-entry .rm-reason{color:var(--text)}
+#closeRematch,#openRematch{font-weight:650;color:var(--accent);min-height:34px;border-radius:5px;padding-inline:9px}
+#openRematch{background:var(--field);border:1px solid var(--edge)}
+#openRematch time{color:var(--text);font-size:12px;font-weight:500}
+#closeRematch svg{transform:rotate(180deg)}
+#closeRematch:hover,#openRematch:hover{background:var(--hover);border-color:currentColor}
+#rematch{container-type:inline-size}
+.rm-toolbar{padding:8px 0}
+.rm-meetings{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.rm-meetings button{display:grid;align-content:start;gap:2px;padding:10px 16px;background:var(--side);border-radius:8px;border:1px solid var(--edge)}
+.rm-meetings button[aria-pressed=true]{background:var(--selected);box-shadow:inset 0 0 0 1px var(--accent);border-color:var(--accent)}
+.rm-meetings button[aria-pressed=true] .rm-heading b{color:var(--accent)}
+.rm-meetings button:hover{border-color:var(--accent)}
+.rm-heading{justify-content:space-between;color:var(--ink)}
+.rm-heading .verdict{height:21px;width:22px;font-size:12px}
+.rm-score{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:10px;text-align:center;margin-top:3px}
+.rm-score .result{font-size:22px;color:var(--ink)}
+.rm-body{display:grid;grid-template-columns:minmax(0,1.16fr) minmax(0,1fr);gap:22px;padding-top:14px}
+#rematch th,#rematch td{background:none;position:static;white-space:normal;text-align:right;padding:7px 5px}
+#rematch th:first-child{text-align:left}
+#rematch thead th{color:var(--muted)}
+.rm-stats td:last-child{font-weight:650}
+@container(max-width:620px){
+ .rm-body{grid-template-columns:minmax(0,1fr);gap:12px}
+ .rm-meetings{gap:6px}
+ .rm-meetings button{padding:8px}
+ .rm-score{gap:5px;font-size:13px}
+ .rm-score .result{font-size:18px}
+}
+@container(max-width:450px){
+ .rm-meetings{grid-template-columns:1fr}
+}
+.rm-team,.rm-info{min-width:0}
+#rematch .rm-heading h3{font-size:15px}
+.rm-team>.rm-heading,.rm-info>.rm-heading{margin-bottom:7px;flex-wrap:wrap;min-height:26px}
+.rm-team>.rm-heading b,.rm-person .rm-heading b{color:var(--accent)}
+.rm-pitch{position:relative;height:clamp(360px,45cqw,444px);border-radius:7px;isolation:isolate;background:#113c3e}
+.rm-pitch svg{position:absolute;inset:0;pointer-events:none;width:100%;height:100%;opacity:.3}
+.rm-pitch button{position:absolute;display:flex;align-items:center;flex-direction:column;justify-content:center;gap:2px;transform:translate(-50%,-50%);max-width:135px;min-height:50px;transition:top .25s ease-out,left .25s ease-out}
+.rm-pitch button[hidden]{display:none}
+.rm-pitch button:focus-visible{outline-offset:1px;border-radius:4px}
+.rm-pitch button b{display:grid;place-items:center;min-width:32px;height:29px;padding:0 4px;border-radius:50%;background:var(--ink);color:var(--base);font-size:12px;font-weight:750}
+.rm-pitch button span{overflow:hidden;max-width:calc(100% - 3px);white-space:nowrap;text-overflow:ellipsis;border-radius:4px;padding:1px 5px;background:var(--base);color:var(--ink);font-weight:650;font-size:13px}
+.rm-pitch button[aria-pressed=true]{z-index:1}
+.rm-pitch button[aria-pressed=true] b,.rm-pitch button:hover b{outline:2px solid var(--ink);outline-offset:2px}
+.rm-pitch button[aria-pressed=true] span{background:var(--ink);color:var(--base)}
+.rm-key{display:flex;flex-wrap:wrap;gap:6px 14px;padding-top:9px;font-size:12px;color:var(--text)}
+.rm-key span{display:flex;align-items:center;gap:5px}
+.rm-key span:before{content:"";width:11px;height:11px;background:var(--ink);border-radius:50%}
+.rm-pitch .rm-moved b,.rm-key .rm-moved:before{background:var(--focus);border-radius:5px}
+.rm-pitch .rm-only b,.rm-key .rm-only:before{background:var(--accent);clip-path:polygon(50% 0,100% 13%,100% 78%,50% 100%,0 78%,0 13%);border-radius:0}
+.rm-changes{display:flex;gap:10px;align-items:baseline;font-size:13px}
+.rm-changes>span{flex:none;color:var(--muted)}
+.rm-changes>div{display:flex;flex-wrap:wrap;gap:0 9px;min-width:0}
+.rm-changes button{min-height:30px;text-decoration:underline;text-underline-offset:4px;text-decoration-color:var(--edge)}
+.rm-changes button:hover,.rm-changes button[aria-pressed=true]{color:var(--accent);text-decoration-color:currentColor}
+.rm-person{margin:10px 0 14px;padding:10px 13px;background:var(--side);border:1px solid var(--border);border-radius:7px}
+.rm-person .rm-heading{flex-wrap:wrap;gap:4px 8px;margin-bottom:4px}
+.rm-person .rm-heading b{font-size:13px}
+#rematch .rm-person :is(th,td){padding:4px}
+#rematch tr:last-child :is(th,td){border-bottom:0}
+@container(max-width:620px){
+ .rm-pitch{height:clamp(330px,94cqw,402px)}
+ .rm-pitch button span{font-size:12px}
+}
+@media(prefers-reduced-motion:reduce){
+ .rm-pitch button{transition:none}
+}
+@media(forced-colors:active){
+ .rm-meetings button[aria-pressed=true],.rm-list button[aria-pressed=true],.rm-pitch button[aria-pressed=true]{outline:2px solid Highlight;outline-offset:-2px}
+ .rm-pitch button b,.rm-key span:before{border:1px solid ButtonText}
+ .rm-pitch .rm-only b,.rm-key .rm-only:before{clip-path:none;border-style:dashed;border-radius:0}
+ .rm-pitch .rm-moved b,.rm-key .rm-moved:before{border-width:2px}
+}
+#rmUpdate{color:var(--focus);font-size:13px}
+#rmUpdate:empty{display:none}
+.rm-list{margin-top:8px}
+.rm-list summary{font-size:13px;color:var(--muted);padding:7px 0}
+.rm-list button{display:flex;width:100%;justify-content:space-between;align-items:center;gap:10px;border-bottom:1px solid var(--border);min-height:34px;padding:5px 10px}
+.rm-list button small{flex:none}
+.rm-list button[aria-pressed=true]{background:var(--selected);color:var(--accent)}
+.rm-list button:hover{background:var(--hover)}
+.rm-person:empty{display:none}
+@media(pointer:coarse){
+ .rm-changes button,#openRematch,#closeRematch,.rm-list button,.rm-list summary{min-height:44px}
+}
