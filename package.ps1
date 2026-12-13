@@ -33,7 +33,12 @@ try {
     }
     foreach ($path in $files.Values) {
         $item = Get-Item -LiteralPath $path -Force
-        if (!$item.Length -or $item.LinkType) { throw "Expected regular file: $path" }
+        # Cargo can hard-link the executable from its build directory on NTFS.
+        $cargoLink = $path -eq $files['fm20-companion.exe'] -and $item.LinkType -eq 'HardLink'
+        if ($item.PSIsContainer -or !$item.Length -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            ($item.LinkType -and !$cargoLink)) {
+            throw "Expected regular file: $path (size $($item.Length), link type $($item.LinkType))"
+        }
     }
     $work = Join-Path $metadata.target_directory "packages/$([guid]::NewGuid())"
     $out = (New-Item -ItemType Directory -Path "$work/assets" -Force).FullName
