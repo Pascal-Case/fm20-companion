@@ -2,16 +2,24 @@
 mod board;
 mod capture;
 mod dashboard;
+mod details;
+mod events;
 mod fixtures;
 mod fonts;
 mod formation;
 mod history;
 mod live;
 mod logos;
+mod management;
 mod matches;
+mod medical;
+mod profile;
 mod savegame;
+mod setpieces;
 mod sources;
 mod squad;
+mod tactics;
+mod training;
 mod ui;
 
 fn millis(t: SystemTime) -> u64 {
@@ -360,6 +368,29 @@ fn run() -> Result<()> {
             .join("FM20Companion"),
         );
     fs::create_dir_all(&dir)?;
+    if std::env::args().any(|a| a == "--analyze-save") {
+        // No capture, UI, or writes to the running collector's cache.
+        let folder = documents()?;
+        let src =
+            savegame::Source::latest(&folder).ok_or_else(|| anyhow::anyhow!("로컬 세이브 없음"))?;
+        let mut last_error = anyhow::anyhow!("기준 선수단 HTML 없음");
+        for (_, path) in squad::exports(&folder) {
+            let Ok(base) = squad::load(&path) else {
+                continue;
+            };
+            let window = fixtures::Window::load(&dir, &src.name())?;
+            match savegame::read(&src, &base, window) {
+                Ok(snapshot) => {
+                    anyhow::ensure!(snapshot.club_id.is_some(), "구단 식별 불가");
+                    save(&dir, "save_analysis.json", &snapshot)?;
+                    println!("{}", dir.join("save_analysis.json").display());
+                    return Ok(());
+                }
+                Err(error) => last_error = error,
+            }
+        }
+        return Err(last_error);
+    }
     if std::env::args().any(|a| a == "--export") {
         return dashboard::export(&dir);
     }
@@ -406,7 +437,12 @@ fn run() -> Result<()> {
 }
 fn main() {
     if let Err(err) = run() {
-        if std::env::args().any(|s| matches!(s.as_str(), "--once" | "--status" | "--export")) {
+        if std::env::args().any(|s| {
+            matches!(
+                s.as_str(),
+                "--once" | "--status" | "--export" | "--analyze-save"
+            )
+        }) {
             eprintln!("{err:#}");
         } else {
             unsafe {

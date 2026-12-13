@@ -12,10 +12,54 @@ use std::{
 };
 
 // Bump when a cached fixture needs to be read from its original save again.
-pub const SCHEMA: u8 = 2;
+pub const SCHEMA: u8 = 4;
+
+#[derive(Deserialize)]
+pub struct Window {
+    source: String,
+    team_id: u32,
+    from: String,
+}
+impl Window {
+    pub fn load(dir: &std::path::Path, source: &str) -> Result<Option<Self>> {
+        let raw = match std::fs::read(dir.join("history_from.json")) {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
+        let rule: Self = serde_json::from_slice(&raw)?;
+        ensure!(valid_date(&rule.from), "history_from.json 날짜 오류");
+        Ok((rule.source == source).then_some(rule))
+    }
+    pub fn for_team(&self, id: u32) -> Option<&str> {
+        (self.team_id == id).then_some(self.from.as_str())
+    }
+}
+fn valid_date(s: &str) -> bool {
+    let parts: Vec<_> = s.split('-').collect();
+    if parts.len() != 3 || s.len() != 10 || !s.bytes().all(|b| b == b'-' || b.is_ascii_digit()) {
+        return false;
+    }
+    let [y, m, d] = [0, 1, 2].map(|i| parts[i].parse::<u32>().unwrap_or(0));
+    if !(1900..=2500).contains(&y) || parts[1].len() != 2 || parts[2].len() != 2 {
+        return false;
+    }
+    let days = match m {
+        2 if y % 4 == 0 && (y % 100 != 0 || y % 400 == 0) => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        1..=12 => 31,
+        _ => return false,
+    };
+    (1..=days).contains(&d)
+}
 
 #[derive(Default, Debug, Clone, Serialize, Deserialize)]
 pub struct Report {
+    #[serde(default)]
+    pub from: Option<String>,
+    #[serde(default)]
+    pub excluded_before: usize,
     #[serde(default, alias = "tactics_schema")]
     pub schema: u8,
     pub team_id: u32,
@@ -26,6 +70,7 @@ pub struct Report {
 impl Report {
     pub fn unavailable(why: String) -> Self {
         Self {
+            schema: SCHEMA,
             warning: Some(why),
             ..Self::default()
         }
@@ -33,6 +78,12 @@ impl Report {
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Fixture {
+    #[serde(default)]
+    pub shot_events: Option<Vec<crate::events::Shot>>,
+    #[serde(default)]
+    pub recorded_preset: Option<crate::tactics::Tactic>,
+    #[serde(default)]
+    pub preset_matches_opening: Option<bool>,
     pub id: u32,
     pub date: String,
     pub competition: String,
@@ -48,6 +99,8 @@ pub struct Fixture {
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Side {
+    #[serde(default)]
+    pub detail: Option<crate::details::TeamStats>,
     pub id: u32,
     #[serde(default)]
     pub club_uid: Option<u32>,
@@ -60,6 +113,10 @@ pub struct Side {
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Goal {
+    #[serde(default)]
+    pub path: Option<crate::events::GoalPath>,
+    #[serde(default)]
+    pub scorer_uid: Option<u32>,
     pub minute: u8,
     pub added: u8,
     pub side: u8,
@@ -68,6 +125,14 @@ pub struct Goal {
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Appearance {
+    #[serde(skip)]
+    pub row_offset: usize,
+    #[serde(default)]
+    pub starting_slot: Option<String>,
+    #[serde(default)]
+    pub last_slot: Option<String>,
+    #[serde(default)]
+    pub detail: Option<crate::details::PlayerStats>,
     pub uid: u32,
     pub name: String,
     pub started: bool,
@@ -219,6 +284,7 @@ fn parse_side(
     names: &HashMap<u32, Identity>,
     name: String,
     reference: &[u8],
+    own_goals_for: u8,
 ) -> Option<(Side, Vec<Appearance>, Vec<formation::Slot>)> {
     let count = *b.get(at + 8)? as usize;
     if !(11..=32).contains(&count) {
@@ -227,6 +293,7 @@ fn parse_side(
     let second = at + 21 + *b.get(at + 20)? as usize * 3;
     let stats = second + 1 + 3 * (*b.get(second)? as usize);
     let mut team = Side {
+        detail: None,
         id: u32at(b, at)?,
         club_uid: club_uid(reference),
         name,
@@ -262,6 +329,10 @@ fn parse_side(
             on: raw[58],
         };
         ps.push(Appearance {
+            row_offset: p,
+            starting_slot: started.then(|| crate::tactics::slot(slot.start)).flatten(),
+            last_slot: played.then(|| crate::tactics::slot(slot.end)).flatten(),
+            detail: b.get(p..p + 85).and_then(crate::details::PlayerStats::read),
             starting_role: started
                 .then(|| formation::role(slot.start))
                 .flatten()
@@ -305,6 +376,7 @@ fn parse_side(
     {
         team.on_target = None
     }
+    team.detail = crate::details::read(b, at, second, stats, &ps, own_goals_for);
     Some((team, ps, slots))
 }
 
@@ -333,6 +405,8 @@ fn details(
             return None;
         }
         goals.push(Goal {
+            path: None,
+            scorer_uid: people.get(&u32at(ev, 0)?).map(|p| p.uid),
             minute: ev[6],
             added: ev[7],
             side: ev[4],
@@ -340,9 +414,10 @@ fn details(
             scorer: people.get(&u32at(ev, 0)?).map(|p| p.name.clone()),
         });
     }
-    let mut lineup = Vec::new();
+    let mut lineups = [Vec::new(), Vec::new()];
     let mut sides = Vec::new();
     let mut tactics = Vec::new();
+    let mut recorded_preset = None;
     let mut formations = [
         formation::Timeline::default(),
         formation::Timeline::default(),
@@ -357,17 +432,23 @@ fn details(
         let pos = memmem::find_iter(b.get(begin..21500.min(b.len()))?, tag)
             .map(|p| begin + p + 1)
             .find(|&p| b.get(p + 8).is_some_and(|n| (11..=32).contains(n)))?;
-        let (record, players, slots) = parse_side(b, pos, side, &people, name, reference)?;
+        let own_goals_for = goals
+            .iter()
+            .filter(|g| g.side as usize == side && g.kind == 1)
+            .count() as u8;
+        let (record, players, slots) =
+            parse_side(b, pos, side, &people, name, reference, own_goals_for)?;
         formations[side] = formation::timeline(b, side as u8, &slots);
         mirrored[1 - side] = b[pos + 11];
         if goals.iter().filter(|g| g.side as usize == side).count() != record.score as usize {
             return None;
         }
         sides.push(record);
+        lineups[side] = players;
         if side == us {
-            lineup = players;
             // Read the named preset only inside this team's block, before the fallback presets.
             let part = b.get(team..(team + 6800).min(b.len()))?;
+            recorded_preset = crate::tactics::match_preset(&b[team..]);
             if let Some(t) =
                 memmem::find(part, b"\x22\x21\x00\xf8\x07").and_then(|p| label(part, p + 6))
             {
@@ -378,12 +459,33 @@ fn details(
     if sides[0].id == sides[1].id || mirrored != [sides[0].score, sides[1].score] {
         return None;
     }
+    let mut sides = sides.try_into().ok()?;
+    crate::details::possession(&mut sides);
+    let shot_events = crate::events::read(b, &lineups, &sides, &mut goals);
+    let lineup = std::mem::take(&mut lineups[us]);
+    let preset_matches_opening = recorded_preset.as_ref().and_then(|preset| {
+        let actual = lineup
+            .iter()
+            .filter(|a| a.started)
+            .map(|a| a.starting_slot.as_deref())
+            .collect::<Option<HashSet<_>>>()?;
+        Some(
+            actual.len() == 11
+                && preset
+                    .positions
+                    .iter()
+                    .all(|p| actual.contains(p.position.as_str())),
+        )
+    });
     Some(Fixture {
+        shot_events,
+        preset_matches_opening,
+        recorded_preset,
         id,
         date,
         competition,
         competition_uid: graphic_uid(b, 39),
-        sides: sides.try_into().ok()?,
+        sides,
         us,
         goals,
         lineup,
@@ -401,7 +503,14 @@ fn refs(b: &[u8]) -> Option<usize> {
         })
 }
 
-pub fn parse(table: &[u8], base: &Squad, players: &[Player], year: u16) -> Result<Report> {
+pub fn parse(
+    table: &[u8],
+    base: &Squad,
+    players: &[Player],
+    year: u16,
+    club_id: Option<u32>,
+    window: Option<&Window>,
+) -> Result<Report> {
     let mut counts: HashMap<u32, (usize, usize)> = HashMap::new();
     for (n, row) in base.players.iter().enumerate() {
         if let Some(p) = players
@@ -413,14 +522,17 @@ pub fn parse(table: &[u8], base: &Squad, players: &[Player], year: u16) -> Resul
             entry.1 += usize::from(n < 18);
         }
     }
-    let team_id = counts
+    let fallback = counts
         .into_iter()
         .filter(|(_, n)| n.0 >= 5)
         .max_by_key(|(id, n)| (n.0, n.1, std::cmp::Reverse(*id)))
-        .map(|x| x.0)
+        .map(|x| x.0);
+    let team_id = club_id
+        .or(fallback)
         .ok_or_else(|| anyhow::anyhow!("주요 소속 팀 확인 불가"))?;
     let roster = players.iter().map(|p| (p.uid, p.name.as_str())).collect();
     let mut report = Report {
+        from: window.and_then(|w| w.for_team(team_id)).map(str::to_owned),
         schema: SCHEMA,
         team_id,
         ..Default::default()
@@ -457,6 +569,14 @@ pub fn parse(table: &[u8], base: &Squad, players: &[Player], year: u16) -> Resul
             let Some(us) = (0..2).find(|&s| u32at(&b, x + s * 30 + 2) == Some(team_id)) else {
                 continue;
             };
+            if let Some(from) = report.from.as_deref()
+                && let Some(date) = u32at(&b, 11).and_then(|t| fixture_date(t, year))
+                && date.as_str() < from
+            {
+                seen.insert(id);
+                report.excluded_before += 1;
+                continue;
+            }
             ensure!(budget >= 2_000_000, "경기 분석 용량 한도");
             let ok = decoder.take(2_000_000).read_to_end(&mut b).is_ok();
             budget = budget.saturating_sub(b.len());
@@ -483,6 +603,27 @@ pub fn parse(table: &[u8], base: &Squad, players: &[Player], year: u16) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn history_window_is_team_specific_and_uses_sortable_dates() {
+        let w = Window {
+            source: "test.fm".into(),
+            team_id: 2,
+            from: "2116-09-12".into(),
+        };
+        assert_eq!(w.for_team(2), Some("2116-09-12"));
+        assert_eq!(w.for_team(1), None);
+        assert!(valid_date("2116-02-29"));
+        for date in [
+            "2116-9-12",
+            "2100-02-29",
+            "2117-02-29",
+            "2116-13-01",
+            "2116-04-31",
+            "2116-01-00",
+        ] {
+            assert!(!valid_date(date));
+        }
+    }
     #[test]
     fn club_crest_needs_matching_persistent_identifiers() {
         let mut r = [0u8; 30];

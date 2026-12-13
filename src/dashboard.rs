@@ -48,10 +48,41 @@ pub fn export(dir: &Path) -> Result<()> {
     if let Some(o) = data["save"].as_object_mut() {
         o.remove("source");
         o.remove("baseline");
+        o.remove("tactical_settings");
+        o.remove("management");
+        if let Some(matches) = o
+            .get_mut("history")
+            .and_then(|h| h["matches"].as_array_mut())
+        {
+            for game in matches.iter_mut().filter_map(|g| g.as_object_mut()) {
+                game.remove("recorded_preset");
+                game.remove("shot_events");
+                if let Some(goals) = game.get_mut("goals").and_then(|v| v.as_array_mut()) {
+                    for goal in goals.iter_mut().filter_map(|g| g.as_object_mut()) {
+                        goal.remove("path");
+                        goal.remove("scorer_uid");
+                    }
+                }
+                game.remove("preset_matches_opening");
+                for key in ["sides", "lineup"] {
+                    if let Some(rows) = game.get_mut(key).and_then(|r| r.as_array_mut()) {
+                        for row in rows.iter_mut().filter_map(|r| r.as_object_mut()) {
+                            row.remove("detail");
+                            row.remove("starting_slot");
+                            row.remove("last_slot");
+                        }
+                    }
+                }
+            }
+        }
         if let Some(rows) = o.get_mut("players").and_then(|v| v.as_array_mut()) {
+            rows.retain(|p| p["identity"]["baseline"].as_bool() != Some(false));
             for p in rows.iter_mut().filter_map(|v| v.as_object_mut()) {
+                p.remove("identity");
+                p.remove("profile");
                 p.remove("condition_candidate");
                 p.remove("sharpness_candidate");
+                p.remove("management");
             }
         }
     }
@@ -308,7 +339,16 @@ mod tests {
         });
         let snapshot = serde_json::json!({
             "source":"test-career.fm", "baseline":"test-roster.html", "baseline_modified_unix_ms":1,
-            "players":[], "unmatched":[], "year":2024, "day_code":1, "file_modified_unix_ms":2,
+            "management":{"schema":1,"recovery_table_read":true,"injury_history_table_read":true,
+                "complaints_available":false,"training":{"weeks":[],"groups":{"added_units":[],
+                "mentoring":[{"id":1,"name":"private group","members":[]}]}}},
+            "players":[{"uid":1,"name":"Public name","team_id":1,"birth_year":2000,"ca":80,"pa":99,
+                "condition_candidate":1000,"sharpness_candidate":1500,
+                "management":{"condition_raw_hint":1500,"sharpness_raw_hint":1000,"fatigue_raw_hint":-5,
+                    "medical":{"history":[{"type_code":2,"start":"2023-07-01","days":7}]}},
+                "identity":{"full_name":"private full name","baseline":true,"linked_teams":[1],"relation":"first_team"},
+                "profile":{"positions":{},"attributes":{},"trait_bits":[33],"trait_hints":{"33":"private trait"}}}],
+            "unmatched":[], "year":2024, "day_code":1, "file_modified_unix_ms":2,
             "source_size":1, "imported_unix_ms":3, "ca_differences":0, "pa_differences":0
         });
         std::fs::write(dir.join("squad.json"), roster.to_string())?;
@@ -333,6 +373,12 @@ mod tests {
         assert!(html.contains(r"\u003cBlue \u0026 Green\u003e"));
         assert!(!html.contains("test-roster.html"));
         assert!(!html.contains("test-career.fm"));
+        assert!(html.contains("Public name"));
+        assert!(!html.contains("private full name"));
+        assert!(!html.contains("private trait"));
+        assert!(!html.contains("private group"));
+        assert!(!html.contains(r#""fatigue_raw_hint":"#));
+        assert!(!html.contains(r#""medical":"#));
         assert!(!html.contains("/*REPORT*/"));
         Ok(())
     }
