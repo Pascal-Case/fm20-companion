@@ -3,7 +3,7 @@ const fs=require('node:fs')
 const path=require('node:path')
 const {chromium}=require('playwright-core')
 const read=file=>fs.readFileSync(path.join(__dirname,file),'utf8')
-const renderer=['marks.js','surface.js','weave.js','season.js','portrait.js'].map(read).join('\n;\n')
+const renderer=['marks.js','surface.js','weave.js','season.js','portrait.js','shirt.js'].map(read).join('\n;\n')
 const kinds=['home','away','third']
 const png=data=>Buffer.from(data.split(',')[1],'base64')
 
@@ -29,12 +29,13 @@ async function render(year,assets,profiles,needKits=true,executablePath){
    kits[name]=png(result)
   }
   for(const item of profiles){
-   const data=await page.evaluate(async({data,mask,keeper})=>{
+   const data=await page.evaluate(async({data,mask,keeper,clean})=>{
     const photo=new Image()
     photo.src='data:image/png;base64,'+data
     await photo.decode()
-    return portrait(photo,marks,series,mask,keeper).toDataURL()
-   },{data:item.original.toString('base64'),mask:item.mask,keeper:item.keeper})
+    const output=clean?dress(photo,marks,series,keeper):portrait(photo,marks,series,mask,keeper)
+    return output.toDataURL()
+   },{data:item.original.toString('base64'),mask:item.mask,keeper:item.keeper,clean:item.clean})
    faces[item.id]=png(data)
   }
   return {kits,faces}

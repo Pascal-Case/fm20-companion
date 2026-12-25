@@ -8,6 +8,7 @@ const {DatabaseSync}=require('node:sqlite')
 const {seasonOf,sponsorOf}=require('../kits/season.js')
 const {sync,run,lineup}=require('../kits/sync.cjs')
 const {graphics,openStore,sha,json}=require('../kits/storage.cjs')
+const {shirtRegion}=require('../kits/shirt.js')
 
 test('Chelsea renews in July, with seven Samsung seasons',()=>{
  assert.equal(seasonOf('2118-06-30'),2117)
@@ -120,4 +121,89 @@ test('An interrupted batch rolls back and never overwrites a manual edit',t=>{
  write('Graphics/'+face,custom)
  assert.throws(()=>openStore(dir,root).restore(),/외부 변경/)
  assert.deepEqual(read(),custom)
+})
+
+test('A shirt must have a connected, unobstructed blue or goalkeeper-green chest',()=>{
+ for(const keeper of [false,true]){
+  const rgba=new Uint8Array(621*621*4)
+  const fill=(x,y,w,h)=>{
+   for(let j=y;j<y+h;j++)for(let i=x;i<x+w;i++)
+    rgba.set(keeper?[10,147,82,255]:[16,65,196,255],(j*621+i)*4)
+  }
+  fill(0,260,40,200)
+  assert.throws(()=>shirtRegion(rgba,keeper),/가슴/)
+  fill(55,390,510,231);fill(55,330,145,60);fill(420,330,145,60)
+  const region=shirtRegion(rgba,keeper)
+  assert.equal(region.shirt[270*621+24],0)
+  assert.equal(region.shirt[350*621+310],0)
+  assert.equal(region.shirt[440*621+310],1)
+  assert.ok(region.sy>475&&region.sy<590)
+  assert.throws(()=>shirtRegion(rgba,!keeper),/가슴/)
+ }
+})
+
+function signing(t){
+ const env=setup(t),{root,write,save}=env
+ const key='faces/001Chelsea/profiles/1999999988.png'
+ const initial=sample(621,7),original=sample(621,5)
+ const recruit={...player,name:'Signing',uid:31}
+ const row={...link,id:'1999999988',name:'Signing',uid:31,day:'2118-06-30',
+  keeper:true,sha:sha(original),installed:sha(initial)}
+ const register=()=>write('Chelsea Facepack 2117/자동 업데이트/signings.json',JSON.stringify({scope:'career',faces:[row]}))
+ write('Graphics/'+key,initial)
+ write('ChelseaKits/originals/'+row.sha+'.png',original)
+ const config='Graphics/faces/001Chelsea/profiles/config.xml'
+ write(config,fs.readFileSync(path.join(root,config),'utf8')+'<record from="1999999988" to="graphics/pictures/chelsea2117/1999999988"/>')
+ register()
+ const snapshot=day=>save(day,1,[player,recruit])
+ snapshot(row.day)
+ return {...env,register,row,initial,original,key,snapshot,photo:()=>fs.readFileSync(path.join(root,'Graphics',key))}
+}
+
+test('A signing is picked up without re-installing kits and renews from the original',async t=>{
+ const {root,initial,original,snapshot,photo,save,row}=signing(t)
+ const draw=async(year,assets,entries)=>{
+  const faces={}
+  for(const item of entries){
+   if(item.id===row.id){
+    assert.equal(item.clean,true)
+    assert.equal(item.keeper,true)
+    assert.deepEqual(item.original,original)
+   }
+   faces[item.id]=sample(621,year)
+  }
+  const kit=sample(414,year)
+  return {faces,kits:{home:kit,away:kit,third:kit}}
+ }
+ const apply=()=>sync(root,root,{draw})
+ assert.equal((await apply()).count,2)
+ assert.deepEqual(photo(),initial)
+ snapshot('2118-07-01')
+ assert.equal((await apply()).changed,5)
+ assert.deepEqual(photo(),sample(621,2118))
+ assert.equal((await apply()).changed,0)
+ save('2118-07-02')
+ assert.equal((await apply()).count,1)
+ assert.deepEqual(photo(),original)
+ snapshot('2118-07-03')
+ assert.equal((await apply()).changed,1)
+ assert.deepEqual(photo(),sample(621,2118))
+})
+
+test('Restore also covers newly fitted photos before the first Companion sync',async t=>{
+ const {root,original,photo}=signing(t)
+ assert.equal((await run('--restore',root,root)).changed,1)
+ assert.deepEqual(photo(),original)
+})
+
+test('A mismatched birthday or an external edit cannot silently replace a signing',async t=>{
+ const {root,register,row,write,key,photo}=signing(t)
+ row.birthDay++;register()
+ await assert.rejects(sync(root,root),/매핑/)
+ row.birthDay--;register()
+ const custom=sample(621,11)
+ write('Graphics/'+key,custom)
+ await assert.rejects(sync(root,root),/원본 변경/)
+ await assert.rejects(run('--restore',root,root),/외부 변경/)
+ assert.deepEqual(photo(),custom)
 })

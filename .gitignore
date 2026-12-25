@@ -18,6 +18,9 @@
 !/kits/*.cjs
 !/kits/*.js
 !/kits/*.ps1
+!/kits/update.py
+!/kits/recruits.py
+!/kits/connect.py
 !/kits/README.md
 !/web/
 /web/*
@@ -54,6 +57,7 @@
 !/tests/analysis.test.cjs
 !/tests/records.test.cjs
 !/tests/kits.test.cjs
+!/tests/recruits_test.py
 !/tests/ui.test.cjs
 !/package.json
 !/package-lock.json

@@ -58,8 +58,10 @@ function openStore(dir,fm){
  }
  recover()
  const state=fs.existsSync(stateFile)?json(stateFile):{files:{}}
- function read(key){
+ function read(key,first){
   const data=png(fs.readFileSync(graphics(fm,key))),record=state.files[key]
+  // A signing may have been installed by the standalone generator while Companion was closed.
+  if(!record&&first&&sha(data)===first.installed)return {original:object(history,first.sha),data}
   if(!record)return {original:data,data}
   check(sha(data)===record.installed,'외부 변경 감지. 덮어쓰지 않았습니다 · '+path.basename(key))
   return {original:object(history,record.source),data}
@@ -89,10 +91,11 @@ function openStore(dir,fm){
   }finally{recover()}
   return rows.length
  }
- function restore(){
+ function restore(signings=new Map()){
   const entries=new Map()
-  for(const key of Object.keys(state.files)){
-   const entry=read(key)
+  for(const key of new Set([...Object.keys(state.files),...signings.keys()])){
+   const first=signings.get(key),entry=read(key,first)
+   if(first)check(sha(entry.original)===first.sha,'신규 프로필 외부 변경 감지')
    entries.set(key,{...entry,next:entry.original,release:true})
   }
   return commit(entries,{paused:true})

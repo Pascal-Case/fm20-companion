@@ -31,6 +31,26 @@ function activeSave(data,fm,scope){
 }
 
 const faceKey=id=>'faces/001Chelsea/profiles/'+id+'.png'
+function signings(fm,reg){
+ const file=path.join(fm,'Chelsea Facepack 2117','자동 업데이트','signings.json')
+ const additions=new Map()
+ if(!fs.existsSync(file))return additions
+ const list=json(file)
+ check(list.scope===reg.scope&&Array.isArray(list.faces),'페이스팩 경력 확인 필요')
+ const taken=new Set(reg.faces.flatMap(f=>[f.id,f.uid]))
+ for(const f of list.faces){
+  check(typeof f.id==='string'&&/^\d{10}$/.test(f.id)&&Number.isSafeInteger(f.uid)&&f.uid>0&&
+   !taken.has(f.id)&&!taken.has(f.uid)&&typeof f.name==='string'&&f.name.trim()&&
+   Number.isInteger(f.birthYear)&&f.birthYear>1900&&Number.isInteger(f.birthDay)&&f.birthDay>=1&&f.birthDay<=366&&
+   typeof f.keeper==='boolean'&&[f.sha,f.installed].every(x=>/^[a-f0-9]{64}$/.test(x)),
+   '신규 선수 연결 정보 확인 필요')
+  seasonOf(f.day)
+  taken.add(f.id);taken.add(f.uid)
+  additions.set(faceKey(f.id),f)
+ }
+ return additions
+}
+
 function lineup(players,faces){
  const result=[],seen=new Set()
  for(const row of faces){
@@ -71,9 +91,13 @@ async function sync(data,fm,{resume=false,draw=render}={}){
  const save=activeSave(data,fm,reg.scope)
  const {year,day,stamp}=save,sponsor=sponsorOf(year)
  check(!state.day||day>=state.day,'이전 저장본은 자동 적용하지 않습니다')
- const ids=lineup(save.players,reg.faces)
+ const added=signings(fm,reg)
+ for(const f of added.values())check(day>=f.day,'영입일 이전의 저장본입니다')
+ const ids=lineup(save.players,reg.faces.concat([...added.values()]))
  check(ids.length,'연결된 선수 명단 확인 대기')
- const signature=sha(JSON.stringify([reg.scope,year,reg.targets,ids,reg.art]))
+ const recipe=[reg.scope,year,reg.targets,ids,reg.art]
+ if(added.size)recipe.push([...added.values()])
+ const signature=sha(JSON.stringify(recipe))
  const info={stamp,year,sponsor,count:ids.length}
  if(signature===state.signature)return {...info,id:state.id,changed:0}
  verifyConfig(fm,reg.targets,ids)
@@ -88,13 +112,14 @@ async function sync(data,fm,{resume=false,draw=render}={}){
   entries.set(key,{...entry,next:entry.data})
  }
  for(const id of ids){
-  const key=faceKey(id),entry=store.read(key),layout=masks[id]
+  const key=faceKey(id),first=added.get(key),entry=store.read(key,first),layout=first||masks[id]
   check(layout&&sha(entry.original)===layout.sha,'프로필 원본 변경 확인 필요 · '+id)
   const row={...entry,next:entry.data}
   entries.set(key,row)
   if(same&&state.files[key])continue
+  if(first&&seasonOf(first.day)===year&&sha(entry.data)===first.installed)continue
   if(year===deal.first&&opening[id])row.next=png(Buffer.from(opening[id],'base64'),621)
-  else pending.push({id,original:png(entry.original,621),mask:layout.mask,keeper:layout.keeper})
+  else pending.push({id,original:png(entry.original,621),mask:layout.mask,keeper:layout.keeper,clean:!!first})
  }
  // Returning from loan and leaving the squad both start from the pristine photo.
  for(const key of Object.keys(state.files))if(!entries.has(key)){
@@ -130,7 +155,7 @@ async function run(mode,data,fm){
   lock.exec('BEGIN IMMEDIATE')
   try{
    let value
-   if(mode==='--restore')value={paused:true,changed:openStore(dir,fm).restore()}
+   if(mode==='--restore')value={paused:true,changed:openStore(dir,fm).restore(signings(fm,json(path.join(dir,'registration.json'))))}
    else{
     check(['--sync','--resume'].includes(mode),'지원하지 않는 명령')
     value=await sync(data,fm,{resume:mode==='--resume'})
