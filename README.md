@@ -1,4 +1,4 @@
-# FM20 Companion 0.4.10-beta.10
+# FM20 Companion 0.4.10-beta.11
 
 [![Windows CI](https://github.com/Pascal-Case/fm20-companion/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Pascal-Case/fm20-companion/actions/workflows/ci.yml)
 [![베타 포함 최신 릴리스](https://img.shields.io/github/v/release/Pascal-Case/fm20-companion?include_prereleases&label=release)](https://github.com/Pascal-Case/fm20-companion/releases)
@@ -13,7 +13,16 @@ Football Manager 2020을 플레이하면서 지난 경기와 선수단 변화를
 | 선수단 | 이름 검색, 포지션, 현재 기량(CA), 잠재 기량(PA), 이전 저장본 대비 변화 | 명단 HTML 또는 세이브가 바뀔 때 |
 | 훈련 | 주간 달력, 회복, 기준표와의 차이, 선수별 훈련·출전·재활, 만족도와 사유 추정, 불만 기록 | 자동 수집 또는 저장본 직접 선택 시. 메일 판독은 자동 선택에서만 지원 |
 | SNS | 팬 100명과 기자 4명, 구단 발표, 예상 선발, 이적설과 감독 여론 | 저장본 기준으로 로컬 생성. OpenAI 키가 있으면 7월부터 한 시즌 예산 1,000원 안에서 자동 생성 |
+| World | 코밤 훈련장의 선수들, 스탬퍼드 브리지 앞 선수단 버스와 팬들 | 세이브 날짜와 경기 일정에 따라 자동 전환 |
 | 실시간 | 전광판의 팀 이름, 점수, 경기 시계, 포메이션과 통계 관측 기록 | FM 창에서 인식할 때 |
+
+## Companion World
+
+**World**에서 선수나 팬을 클릭하면 그 인물의 이야기가 나옵니다. 왼쪽 위에서 말풍선을 숨기거나 움직임을 멈출 수 있습니다. 장소를 직접 고르면 같은 저장 날짜 동안 장면이 고정됩니다. **장면 고정**을 다시 누르면 일정에 맞게 전환됩니다.
+
+코밤에는 저장본의 1군 선수 중 일부가 등장합니다. 회복 중으로 추정되는 선수는 재활실에 배치합니다. 경기일에는 확인된 출전 명단을 우선 사용합니다. 상대를 확인할 수 없으면 현재 선수단을 사용하며, 훈련일에 경기장을 직접 열면 최근 홈 경기 또는 최근 경기의 날짜를 표시합니다. 두 장소는 첼시 테마로 고정되며 동작·날씨·대사는 가상 연출입니다.
+
+선수단 화면과 같은 방식으로 ID와 이름이 일치하는 로컬 페이스팩을 연결합니다. 투명 배경의 정면 사진에서 피부색·머리·수염을 추정해 도트 캐릭터에 반영하고 대화창에서 프로필 사진을 보여 줍니다. 사진이 없거나 맞지 않으면 기본 도트 캐릭터가 나옵니다. World는 별도 API를 호출하지 않고 내보낸 HTML에 페이스팩을 포함하지 않습니다.
 
 ## Windows x64 다운로드
 

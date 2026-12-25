@@ -10,7 +10,7 @@ pub(super) struct Fan {
 pub(super) const HOME: usize = 92;
 pub(super) const FAN_COUNT: usize = 100;
 
-pub(super) fn profiles() -> Vec<Value> {
+pub(crate) fn profiles() -> Vec<Value> {
     FANS.iter()
         .enumerate()
         .map(|(i, f)| {

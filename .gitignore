@@ -17,6 +17,12 @@
 /web/*
 !/web/index.html
 !/web/stadium.jpg
+!/web/world.js
+!/web/world-scene.js
+!/web/world.css
+!/web/world-cobham.webp
+!/web/world-bridge.webp
+!/web/world-bus.webp
 !/web/style.css
 !/web/app.js
 !/web/analysis.js

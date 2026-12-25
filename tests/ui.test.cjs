@@ -20,6 +20,7 @@ const page=read('index.html').replace('/*STYLE*/',read('style.css'))
   .replace('/*RECORDS_STYLE*/',read('records.css'))
   .replace('/*TRAINING_STYLE*/',read('training.css')).replace('/*TRAINING*/',read('training.js'))
   .replace('/*SOCIAL_STYLE*/',read('social.css')).replace('/*SOCIAL*/',read('social.js'))
+  .replace('/*WORLD_STYLE*/',read('world.css')).replace('/*WORLD_SCENE*/',read('world-scene.js')).replace('/*WORLD*/',read('world.js'))
   .replace('/*APP*/',read('app.js'))
 
 test('Ghost replay, verified duos and striker profiles share only the selected snapshot',async t=>{
@@ -76,6 +77,126 @@ test('Ghost replay, verified duos and striker profiles share only the selected s
  assert.equal(await p.isVisible('#rc-styles'),false)
  await p.click('[data-page="season"]')
  assert.equal(await p.locator('.rc-duos').count(),0)
+ assert.deepEqual(errors,[])
+})
+
+async function openWorld(t,data){
+ const browser=await chromium.launch({executablePath:process.env.QA_BROWSER||undefined})
+ t.after(()=>browser.close())
+ const p=await browser.newPage({viewport:{width:1152,height:805},offline:true,reducedMotion:'reduce'})
+ const errors=[]
+ p.on('pageerror',e=>errors.push(e.message))
+ p.setDefaultTimeout(9000)
+ await p.setContent(page)
+ const art={fans:[{role:'fan',handle:'test_fan',name:'팬'},{role:'press',handle:'press',name:'기자'}]}
+ for(const key of ['cobham','bridge','bus']){
+  art[key]=readFileSync(join(__dirname,'..','web','world-'+key+'.webp')).toString('base64')
+ }
+ await p.evaluate(({data,art})=>{
+  window.worldRequests=[]
+  window.chrome.webview={postMessage(q){
+   window.worldRequests.push(q)
+   if(q==='world-art')receive({world:art})
+  }}
+  receive(data)
+ },{data,art})
+ await p.click('[data-page=world]')
+ await p.waitForSelector('.cw-panel')
+ return {p,errors}
+}
+
+test('Companion World follows the save, keeps manual scenes for one date and pauses off screen',async t=>{
+ const v=snapshot(2)
+ v.save.management={as_of:'2024-11-01',training:{weeks:[{start:'2024-11-01',sessions:[[11,11,11],[6,11,11],[11,14,11]]}]}}
+ const {p,errors}=await openWorld(t,v)
+ const label=()=>p.textContent('.cw-activity')
+ const active=()=>p.textContent('.cw-place[aria-pressed=true]')
+ assert.match(await active(),/스탬퍼드/)
+ assert.match(await label(),/Local vs Visitors/)
+ assert.equal(await p.locator('.cw-talk[aria-label*="Player B"]').count(),0)
+ assert.equal(await p.locator('.cw-talk[aria-label*="Former player"]').count(),1)
+ assert.equal(await p.locator('.cw-panel.cw-paused').count(),1)
+ await p.click('.cw-talk[aria-label*="test_fan"]')
+ assert.match(await p.textContent('.cw-role'),/SNS 팬/)
+ await p.click('.cw-next')
+ assert.match(await p.textContent('.cw-role'),/기자/)
+ await p.click('.cw-marks')
+ assert.equal(await p.locator('.cw-talk:visible').count(),0)
+ await p.click('.cw-marks')
+ await p.locator('.cw-place').first().click()
+ await p.evaluate(x=>receive(x),v)
+ assert.match(await active(),/코밤/)
+ assert.equal(await p.getAttribute('.cw-follow','aria-pressed'),'false')
+ await p.click('.cw-follow')
+ assert.match(await active(),/스탬퍼드/)
+ v.save.management.as_of='2024-11-02'
+ await p.evaluate(x=>receive(x),v)
+ assert.match(await active(),/코밤/)
+ await p.locator('.cw-place').nth(1).click()
+ assert.equal(await p.textContent('.cw-date'),'2024.11.01')
+ assert.match(await label(),/최근 경기/)
+ v.save.management.as_of='2024-11-03'
+ await p.evaluate(x=>receive(x),v)
+ assert.equal(await p.getAttribute('.cw-follow','aria-pressed'),'true')
+ assert.equal(await p.textContent('.cw-date'),'2024.11.03')
+ assert.match(await label(),/상대 미확인/)
+ assert.doesNotMatch(await label(),/Visitors/)
+ await p.locator('.cw-place').first().click()
+ await p.evaluate(()=>{window.worldActor=document.querySelector('.cw-talk')})
+ const position=()=>p.evaluate(()=>window.worldActor.style.transform)
+ const before=await position()
+ await p.click('.cw-motion')
+ await p.waitForFunction(old=>window.worldActor.style.transform!==old,before)
+ await p.click('.cw-motion')
+ const frozen=await position()
+ await p.waitForTimeout(150)
+ assert.equal(await position(),frozen)
+ await p.click('.cw-motion')
+ await p.click('[data-page=players]')
+ const detached=await position()
+ await p.waitForTimeout(150)
+ assert.equal(await position(),detached)
+ await p.click('[data-page=world]')
+ assert.equal(await p.evaluate(()=>window.worldRequests.filter(q=>q==='world-art').length),1)
+ assert.deepEqual(errors,[])
+})
+
+test('Companion World uses only matched local cutouts and restores sprites on pack changes',async t=>{
+ const v=snapshot(1)
+ v.save.management={as_of:'2024-12-02'}
+ v.save.players[0].management={condition_pct:94,training:{focus_hint:'코너킥'}}
+ v.save.players[1].management={medical:{recovery_hint:{type_name_hint:'발목'}}}
+ v.save.players[2].identity={relation:'loan_out_candidate'}
+ const {p,errors}=await openWorld(t,v)
+ assert.equal(await p.textContent('.cw-who h3'),'가나다')
+ assert.match(await p.textContent('.cw-role'),/코너킥.*94%/)
+ assert.equal(await p.locator('.cw-talk[aria-label*="발목"]').count(),1)
+ assert.equal(await p.locator('.cw-talk[aria-label*="Player C"]').count(),0)
+ assert.equal(await p.isVisible('.cw-snow'),true)
+ const portrait=()=>p.evaluate(()=>document.querySelector('.cw-face canvas').toDataURL())
+ const original=await portrait()
+ await p.evaluate(()=>{
+  const c=document.createElement('canvas')
+  c.width=c.height=96
+  const g=c.getContext('2d')
+  g.fillStyle='#cc7042';g.fillRect(20,5,56,86)
+  g.fillStyle='#eabe74';g.fillRect(20,5,56,20)
+  window.worldImage=c.toDataURL().split(',')[1]
+  receive({face_revision:1,faces:{1:{name:'가나다',cutout:window.worldImage}}})
+ })
+ await p.waitForFunction(old=>document.querySelector('.cw-face canvas').toDataURL()!==old,original)
+ await p.waitForFunction(()=>window.worldRequests.some(q=>q.portrait===1))
+ await p.evaluate(()=>receive({face_revision:1,portrait:1,data:window.worldImage}))
+ await p.waitForSelector('.cw-face fm-face img')
+ await p.evaluate(()=>receive({face_revision:2,faces:{1:{name:'Wrong name',cutout:window.worldImage}}}))
+ assert.equal(await portrait(),original)
+ assert.equal(await p.locator('.cw-face fm-face img').count(),0)
+ for(const [width,height] of [[760,540],[390,820]]){
+  await p.setViewportSize({width,height})
+  assert.equal(await p.evaluate(()=>['Width','Height'].every(k=>$('page')['scroll'+k]<=$('page')['client'+k])),true)
+ }
+ await p.evaluate(()=>receive({squad:null,save:null}))
+ assert.match(await p.textContent('.cw-activity'),/명단 대기/)
  assert.deepEqual(errors,[])
 })
 

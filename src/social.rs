@@ -48,6 +48,7 @@ pub fn worker(dir: &Path, results: mpsc::Sender<Value>) -> mpsc::SyncSender<Requ
 
 #[path = "social_accounts.rs"]
 mod accounts;
+pub(crate) use accounts::profiles as world_profiles;
 use accounts::{FANS, Fan};
 #[path = "social_budget.rs"]
 mod budget;

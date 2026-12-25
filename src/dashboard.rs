@@ -36,6 +36,9 @@ fn document() -> String {
         .replace("/*TRAINING*/", include_str!("../web/training.js"))
         .replace("/*SOCIAL_STYLE*/", include_str!("../web/social.css"))
         .replace("/*SOCIAL*/", include_str!("../web/social.js"))
+        .replace("/*WORLD_STYLE*/", include_str!("../web/world.css"))
+        .replace("/*WORLD_SCENE*/", include_str!("../web/world-scene.js"))
+        .replace("/*WORLD*/", include_str!("../web/world.js"))
         .replace("/*REPLAY*/", include_str!("../web/replay.js"))
         .replace("/*MATCHDAY_STYLE*/", include_str!("../web/matchday.css"))
         .replace("/*MATCHDAY*/", include_str!("../web/matchday.js"))
@@ -47,6 +50,17 @@ fn document() -> String {
             "/*STADIUM*/",
             &STANDARD.encode(include_bytes!("../web/stadium.jpg")),
         )
+}
+
+// Keep the images out of WebView2's size-limited NavigateToString document.
+// This payload contains only bundled art and the fictional local accounts.
+fn world_assets() -> serde_json::Value {
+    serde_json::json!({"world": {
+        "cobham": STANDARD.encode(include_bytes!("../web/world-cobham.webp")),
+        "bridge": STANDARD.encode(include_bytes!("../web/world-bridge.webp")),
+        "bus": STANDARD.encode(include_bytes!("../web/world-bus.webp")),
+        "fans": crate::social::world_profiles()
+    }})
 }
 
 // Export never copies raw OCR lines, internal candidates or personal file paths.
@@ -137,7 +151,10 @@ pub fn export(dir: &Path) -> Result<()> {
         .replace('<', "\\u003c")
         .replace('>', "\\u003e")
         .replace('&', "\\u0026");
-    let html = document().replace("/*REPORT*/", &format!("receive({raw})"));
+    let html = document().replace(
+        "/*REPORT*/",
+        &format!("receive({});receive({raw})", world_assets()),
+    );
     let tmp = dir.join(format!("export-{}.tmp", std::process::id()));
     std::fs::write(&tmp, html)?;
     std::fs::rename(tmp, dir.join("analysis.html"))?;
@@ -257,6 +274,10 @@ fn settings_bridge(
                 args.WebMessageAsJson(&mut payload)?;
             }
             let json = webview2_com::take_pwstr(payload);
+            if json == r#""world-art""# {
+                let _ = send(&sender, &world_assets());
+                return Ok(());
+            }
             if let Ok(job) = serde_json::from_str::<crate::social::Request>(&json) {
                 let id = job.id();
                 if social.try_send(job).is_err() {
@@ -565,6 +586,12 @@ mod tests {
         assert!(html.contains(include_str!("../web/season.css")));
         assert!(html.contains("data:image/jpeg;base64,/9j/"));
         assert!(!html.contains("/*STADIUM*/"));
+        assert!(html.contains(include_str!("../web/world-scene.js")));
+        assert!(html.contains(include_str!("../web/world.js")));
+        assert!(html.contains(include_str!("../web/world.css")));
+        assert!(html.contains(r#""bridge":"UklGR"#));
+        assert!(html.contains(r#""cobham":"UklGR"#));
+        assert!(html.contains(r#""bus":"UklGR"#));
         assert!(html.contains(include_str!("../web/fonts.js")));
         assert!(html.contains(include_str!("../web/training.js")));
         assert!(html.contains(include_str!("../web/training.css")));

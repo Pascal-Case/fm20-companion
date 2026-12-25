@@ -109,6 +109,7 @@ function rememberMatch(){
 }
 
 function receive(v){
+ if('world' in v)return World.assets(v.world)
  if('social' in v)return Social.receive(v.social)
  if('face_revision' in v)return Faces.receive(v)
  if(v.roster_busy){rosterAction='busy';updateRosterNotice();return}
@@ -153,6 +154,7 @@ function receive(v){
   else if(page==='season')Season.update()
   else if(page==='training')Training.update()
   else if(page==='social')Social.open()
+  else if(page==='world')World.update()
   if(page!=='season' && active && active!=='#query')focusControl(document.querySelector(active)||$('profileName')||$('query')||$('latest'))
  }else if(v.observed_history){
   observedHistory=v.observed_history
@@ -185,6 +187,7 @@ function status(){
 }
 
 function render(){
+ if(page!=='world')World.close()
  GoalReplay.close(false)
  document.querySelectorAll('[data-page]').forEach(b=>b.setAttribute('aria-current',b.dataset.page===page?'page':'false'))
  $('page').className=page
@@ -193,6 +196,7 @@ function render(){
  if(page==='players')players()
  if(page==='training')Training.open()
  if(page==='social')Social.open()
+ if(page==='world')World.open()
  if(page==='live')live()
  if(page==='source')sources()
 }
@@ -239,6 +243,7 @@ const Faces=(()=>{
    portraits.clear()
    pending.clear()
    for(const el of document.querySelectorAll('fm-face'))el.paint()
+   World.refreshFaces()
    if(page==='players'){
     const option=$('group').querySelector('[value=faces]')
     if(option)option.hidden=!Faces.available()
@@ -284,7 +289,9 @@ const Faces=(()=>{
   }
  })
  const has=p=>!!players[p.uid] && same(players[p.uid].name,p.name)
- return {receive,has,available:()=>Object.keys(players).length>0}
+ // Use the same explicit UID + name match for World as for the player list.
+ const cutout=p=>!offline&&Number.isInteger(p.uid)&&p.uid>0&&has(p)?players[p.uid].cutout:null
+ return {receive,has,cutout,available:()=>Object.keys(players).length>0}
 })()
 function face(p,profile=false){
  if(offline||!Number.isInteger(p?.uid)||p.uid<=0||!p.name)return ''
