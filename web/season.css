@@ -87,8 +87,6 @@
  .sn-compare .tabs{gap:18px}
  .season table{font-size:13px}
  .season td,.season th{padding-inline:7px}
- header{column-gap:2vw}
- #mainnav{gap:clamp(12px,1.8vw,20px)}
 }
 @media(max-width:940px){
  .sn-filters{grid-template-columns:1fr 1fr 1.7fr 1fr}
@@ -98,8 +96,6 @@
  .sn-summary dl div:nth-child(-n+2) dd{font-size:14px}
  .season .sn-point{font-size:12px;display:grid;grid-template-columns:minmax(0,1fr)}
  .sn-point span{white-space:normal}
- .brand{font-size:16px;gap:6px}
- .actions{gap:10px}
  .sn-players{display:grid;grid-template-columns:1fr 1fr}
  .sn-players select{width:100%}
  .sn-players label{white-space:nowrap}
@@ -107,7 +103,6 @@
  .sn-summary dl{column-gap:3%}
 }
 @media(max-width:680px){
- #mainnav{justify-content:space-between;gap:10px;font-size:13px}
  .season{overflow:visible;width:100%}
  .season .sn-top{display:grid;grid-template-columns:minmax(0,1fr)}
  .sn-heading small{white-space:normal;overflow-wrap:anywhere}

@@ -345,6 +345,7 @@ pub fn show(rx: &Receiver<Update>, dir: &Path, roster: mpsc::SyncSender<u64>) ->
             lpszClassName: class,
             hInstance: instance,
             lpfnWndProc: Some(window_proc),
+            hIcon: crate::ui::app_icon(instance),
             hCursor: LoadCursorW(None, IDC_ARROW)?,
             ..Default::default()
         };
@@ -352,11 +353,7 @@ pub fn show(rx: &Receiver<Update>, dir: &Path, roster: mpsc::SyncSender<u64>) ->
         let hwnd = CreateWindowExW(
             Default::default(),
             class,
-            &HSTRING::from(concat!(
-                "FM20 Companion ",
-                env!("CARGO_PKG_VERSION"),
-                " · 경기 분석과 선수단"
-            )),
+            w!("FM20 Companion · 경기 분석과 선수단"),
             WS_OVERLAPPEDWINDOW,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
@@ -368,6 +365,7 @@ pub fn show(rx: &Receiver<Update>, dir: &Path, roster: mpsc::SyncSender<u64>) ->
             None,
         )?;
         let _window = Window(hwnd);
+        crate::ui::style_title_bar(hwnd);
         let controller = create_controller(hwnd, dir)?;
         let web = controller.CoreWebView2()?;
         let settings = web.Settings()?;

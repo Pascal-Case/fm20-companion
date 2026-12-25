@@ -1,5 +1,4 @@
 /* Training */
-#mainnav [hidden]{display:none}
 .training{overflow:auto;scrollbar-gutter:stable}
 .tr-wrap{width:min(1390px,100%);padding:20px var(--gutter) 32px;margin:auto}
 .tr-top,.tr-actions,.tr-meta,.tr-weeknav,.tr-week-title,.tr-count,.tr-compare,.tr-note,.tr-code-fields{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
@@ -101,7 +100,6 @@
 .compact .tr-meta{padding-bottom:8px}
 @media(max-width:980px){
  .tr-slot:not([data-kind=match]) svg{display:none}
- #mainnav{gap:16px}
  .tr-weeknav small{margin-left:0}
  .tr-day-head b{display:none}
  .tr-day-head span{margin-left:1px}

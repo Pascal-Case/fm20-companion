@@ -40,7 +40,7 @@ Football Manager 2020을 플레이하면서 지난 경기와 선수단 변화를
 
 ## 빌드와 실행
 
-Windows x64에서 PowerShell 7, Rust stable(2024 에디션 및 rustfmt 포함), 사용 중인 Rust 도구 체인에 맞는 C 컴파일러와 링커가 필요합니다. MSVC 도구 체인이라면 Visual Studio Build Tools의 C++ 데스크톱 개발 도구와 Windows SDK를 설치하세요. 대시보드에는 Microsoft Edge WebView2 런타임을 사용합니다.
+Windows x64에서 PowerShell 7, Rust stable(2024 에디션 및 rustfmt 포함), 사용 중인 Rust 도구 체인에 맞는 C 컴파일러와 링커가 필요합니다. MSVC 도구 체인이라면 Visual Studio Build Tools의 C++ 데스크톱 개발 도구와 Windows SDK를 설치하세요. GNU 도구 체인에서는 앱 아이콘을 실행 파일에 넣을 때 MinGW의 `windres`와 `ar`를 사용합니다. 두 도구가 PATH에 없다면 `WINDRES`와 `AR` 환경 변수에 각각 실행 파일 경로를 지정하세요. 대시보드에는 Microsoft Edge WebView2 런타임을 사용합니다.
 
 저장소 루트에서 다음 명령을 실행합니다.
 
@@ -55,7 +55,7 @@ Windows x64에서 PowerShell 7, Rust stable(2024 에디션 및 rustfmt 포함), 
 
 1. FM에서 전체 선수단을 UTF-8 웹 페이지로 내보냅니다. 한국어 열 이름 **이름**, **포지션**, **현재 기량**, **잠재 기량**이 필요합니다. 나이가 있으면 선수 식별에 활용합니다.
 2. Windows 문서 폴더 아래 `Sports Interactive\Football Manager 2020`에 명단을 `.html` 또는 `.htm`으로 저장하고, 같은 경력의 로컬 세이브를 그 아래 `games` 폴더에 저장합니다.
-3. 앱을 실행하고 오른쪽 위 연결 상태에서 선택된 파일과 갱신 시각을 확인합니다. 가장 최근에 수정한 로컬 세이브를 우선하므로 여러 경력이 있다면 파일명을 확인하세요.
+3. 앱을 실행하고 오른쪽 위 연결 상태를 누르면 앱 버전, 선택된 파일과 갱신 시각을 확인할 수 있습니다. 가장 최근에 수정한 로컬 세이브를 우선하므로 여러 경력이 있다면 파일명을 확인하세요.
 4. 이후에는 FM에서 게임을 저장하면 선수단과 경기 분석이 자동으로 갱신됩니다. 영입·방출·임대·유소년 합류 때마다 HTML을 다시 내보낼 필요가 없습니다.
 
 ### 세이브로 선수단 자동 갱신

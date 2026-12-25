@@ -4,16 +4,6 @@
 @media(max-width:680px){
  .world{container-type:inline-size;display:block;padding:5px 0}
  .world .cw-panel{width:100%}
- #mainnav{justify-content:space-between;gap:4px;font-size:clamp(11px,2.7vw,14px);flex-wrap:wrap}
-}
-@media(min-width:681px) and (max-width:1350px){
- #mainnav{gap:clamp(10px,1.4vw,18px)}
- header{column-gap:1.8vw}
-}
-@media(min-width:681px) and (max-width:810px){
- #mainnav{font-size:12px}
- header .brand{font-size:15px}
- header #compact{padding-inline:3px}
 }
 .world *{box-sizing:border-box}
 .world .cw-panel{--paper:light-dark(#f6f9fd,#0c1724);--label:light-dark(#172b43,#f0f7ff);--text2:light-dark(#4d6278,#a3b9cf);--rule:light-dark(#cedbe6,#27384a);--focus:light-dark(#066c65,#6cf5c6);--slab:light-dark(#e5f1f3,#142837);--night:#0a1729;--mint:#72ffd1;background:var(--paper);color:var(--label);border:1px solid var(--rule);border-radius:15px;overflow:hidden;font-size:14px;position:relative;isolation:isolate}

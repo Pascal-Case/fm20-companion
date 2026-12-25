@@ -5,12 +5,63 @@ use std::{path::Path, sync::mpsc::Receiver};
 use windows::{
     Win32::{
         Foundation::*,
-        Graphics::Gdi::*,
+        Graphics::{Dwm::*, Gdi::*},
         System::LibraryLoader::GetModuleHandleW,
-        UI::{Controls::*, WindowsAndMessaging::*},
+        UI::{
+            Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW},
+            Controls::*,
+            WindowsAndMessaging::*,
+        },
     },
     core::{HSTRING, PCWSTR, PWSTR, w},
 };
+
+pub fn app_icon(instance: HINSTANCE) -> HICON {
+    // WindowsResource::set_icon gives the multi-size icon group resource ID 1.
+    unsafe { LoadIconW(Some(instance), PCWSTR(1 as _)).unwrap_or_default() }
+}
+
+#[test]
+fn executable_contains_the_window_icon() -> windows::core::Result<()> {
+    let instance = HINSTANCE(unsafe { GetModuleHandleW(None)? }.0);
+    assert!(!app_icon(instance).0.is_null());
+    Ok(())
+}
+
+pub fn style_title_bar(hwnd: HWND) {
+    unsafe {
+        let mut contrast = HIGHCONTRASTW {
+            cbSize: size_of::<HIGHCONTRASTW>() as u32,
+            ..Default::default()
+        };
+        if SystemParametersInfoW(
+            SPI_GETHIGHCONTRAST,
+            contrast.cbSize,
+            Some((&raw mut contrast).cast()),
+            Default::default(),
+        )
+        .is_err()
+            || contrast.dwFlags.contains(HCF_HIGHCONTRASTON)
+        {
+            return;
+        }
+
+        // Keep the native caption and controls. Older Windows versions can
+        // support dark mode without supporting the explicit COLORREFs (BGR).
+        for (attribute, value) in [
+            (DWMWA_USE_IMMERSIVE_DARK_MODE, 1u32),
+            (DWMWA_CAPTION_COLOR, 0x0022130a), // --base
+            (DWMWA_TEXT_COLOR, 0x00f2e3d6),    // --text
+        ] {
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                attribute,
+                (&raw const value).cast(),
+                size_of_val(&value) as u32,
+            );
+        }
+    }
+}
 
 unsafe extern "system" fn events(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
@@ -147,6 +198,7 @@ pub fn show(rx: Receiver<Update>, dir: &Path) -> Result<()> {
             lpszClassName: class,
             hInstance: instance,
             lpfnWndProc: Some(events),
+            hIcon: app_icon(instance),
             hCursor: LoadCursorW(None, IDC_ARROW)?,
             hbrBackground: GetSysColorBrush(COLOR_WINDOW),
             ..Default::default()
@@ -155,11 +207,7 @@ pub fn show(rx: Receiver<Update>, dir: &Path) -> Result<()> {
         let hwnd = CreateWindowExW(
             WINDOW_EX_STYLE::default(),
             class,
-            &HSTRING::from(concat!(
-                "FM20 Companion ",
-                env!("CARGO_PKG_VERSION"),
-                " · 기본 창"
-            )),
+            w!("FM20 Companion · 기본 창"),
             WS_OVERLAPPEDWINDOW,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
@@ -170,6 +218,7 @@ pub fn show(rx: Receiver<Update>, dir: &Path) -> Result<()> {
             Some(instance),
             None,
         )?;
+        style_title_bar(hwnd);
         let font = |size, weight| {
             CreateFontW(
                 size,
@@ -245,7 +294,8 @@ pub fn show(rx: Receiver<Update>, dir: &Path) -> Result<()> {
         label(
             footer,
             &format!(
-                "저장 위치   {}     ·     창을 닫으면 수집이 종료됩니다.",
+                "v{}     ·     저장 위치   {}     ·     창을 닫으면 수집이 종료됩니다.",
+                env!("CARGO_PKG_VERSION"),
                 dir.display()
             ),
         );

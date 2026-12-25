@@ -22,6 +22,35 @@ const page=read('index.html').replace('/*STYLE*/',read('style.css'))
   .replace('/*SOCIAL_STYLE*/',read('social.css')).replace('/*SOCIAL*/',read('social.js'))
   .replace('/*WORLD_STYLE*/',read('world.css')).replace('/*WORLD_SCENE*/',read('world-scene.js')).replace('/*WORLD*/',read('world.js'))
   .replace('/*APP*/',read('app.js'))
+  .replaceAll('/*VERSION*/','0.0.0-test')
+
+test('The crest, navigation and connection fit the dashboard in both densities',async t=>{
+ const browser=await chromium.launch({executablePath:process.env.QA_BROWSER||undefined})
+ t.after(()=>browser.close())
+ const p=await browser.newPage({offline:true,reducedMotion:'reduce'})
+ await p.setContent(page)
+ await p.evaluate(v=>{receive(v);receive({state:'snapshot'})},snapshot(2))
+ assert.equal(await p.title(),'FM20 Companion · 2경기 · 3명')
+ assert.ok(await p.getByRole('img',{name:'FM20 Companion'}).isVisible())
+ await p.click('#mainnav [data-page=season]')
+ assert.equal(await p.locator('#mainnav [aria-current=page]').innerText(),'시즌 결산')
+ for(const width of [320,681,760,941,1211,1366,1915]){
+  await p.setViewportSize({width,height:860})
+  for(let i=0;i<2;i++){
+   const fits=await p.evaluate(()=>{
+    const bounds=s=>document.querySelector(s).getBoundingClientRect()
+    const brand=bounds('.brand'),nav=bounds('#mainnav'),actions=bounds('.actions')
+    return brand.left>=0 && brand.right<=actions.left && actions.right<=innerWidth &&
+     (innerWidth<=680 ? nav.top>=brand.bottom : brand.right<=nav.left && nav.right<=actions.left) &&
+     [...document.querySelectorAll('header button')].every(b=>b.clientWidth>=b.scrollWidth)
+   })
+   assert.ok(fits,`header overflow at ${width}px`)
+   await p.getByRole('button',{name:'컴팩트',exact:true}).click()
+  }
+ }
+ await p.click('#connection')
+ assert.match(await p.innerText('.source h1'),/FM20 Companion 0\.0\.0-test/)
+})
 
 test('Ghost replay, verified duos and striker profiles share only the selected snapshot',async t=>{
  const browser=await chromium.launch({executablePath:process.env.QA_BROWSER||undefined})

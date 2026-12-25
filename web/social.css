@@ -165,7 +165,6 @@
  .so-mobile .so-summary .so-budget{margin:6px 0}
  .so-mobile .so-summary p{font-size:12px}
  .social{overflow:visible}
- #mainnav{gap:5px;font-size:12.5px}
  .so-head{padding:12px}
  .so-head select{width:100%;max-width:100%}
  .so-post,.so-replies .so-post{padding:12px 10px;grid-template-columns:32px minmax(0,1fr);gap:8px}

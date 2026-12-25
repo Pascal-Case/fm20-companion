@@ -139,7 +139,7 @@ function receive(v){
   squad=v.squad; save=v.save; games=save?.history?.matches||[]; trends=v.trends||{}
   if(save&&v.terraces)save.terraces=v.terraces
   Training.observe(null)
-  const title=`FM20 Companion /*VERSION*/ · ${save?.history?games.length+'경기':'경기 분석 대기'} · ${squad?.players?.length??0}명`
+  const title=`FM20 Companion · ${save?.history?games.length+'경기':'경기 분석 대기'} · ${squad?.players?.length??0}명`
   if(document.title!==title)document.title=title
   if(filters.league && !games.some(f=>f.competition===filters.league))filters.league=''
   const selected=rosterContext?.matchKey||view.pinned
@@ -924,7 +924,7 @@ function updateLive(c){
 
 function sources(){
  const labels=['FM 연결','전광판','마지막 전광판 확인','마지막 화면 확인','상태','저장 파일','수정 시각','가져온 시각','선수 연결','상세 경기','명단 기준','HTML 수정 시각','세이브 이력']
- $('page').innerHTML=`<div class="live-wrap"><h1>수집 상태와 자료 출처</h1>
+ $('page').innerHTML=`<div class="live-wrap"><h1>수집 상태와 자료 출처 <span>FM20 Companion /*VERSION*/</span></h1>
  ${labels.map(x=>`<div class="line"><span>${x}</span><b></b></div>`).join('')}
  <p class="muted">처음 연결할 때 이름·포지션·현재 기량·잠재 기량이 포함된 전체 선수단 HTML이 필요합니다. 이후에는 games 폴더에 저장할 때마다 같은 구단의 명단과 기량을 갱신합니다. 급료와 계약 등은 마지막 HTML 기준입니다.</p>
  <p class="muted">체/경은 해당 경기의 표시값입니다. 집계에는 확인된 경기만 포함합니다. — 표시는 자료가 없거나 검증을 보류한 값입니다.</p></div>`

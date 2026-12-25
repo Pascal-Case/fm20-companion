@@ -29,38 +29,81 @@ h2{font-size:23px;line-height:1.25;letter-spacing:-.025em}
 h3{font-size:16px;letter-spacing:-.02em}
 small,.muted,.hint,.asof{font-size:12.5px;color:var(--muted)}
 header,.brand,.actions,nav,#connection,#compact,footer,.toolbar,.search,.fixture,.tabs,.vs,.line,.footnote,.legend,.guide,.list-title,.section-title,.club,.ability{display:flex;align-items:center}
-header{padding:0 var(--gutter);background:var(--side);flex-wrap:wrap;gap:4px clamp(22px,4vw,80px);min-height:62px;flex:none;border-bottom:1px solid var(--border)}
-.brand{gap:9px;font:750 20px var(--chosen-font,"Segoe UI Variable Display"),"Segoe UI",sans-serif;letter-spacing:-.03em;color:var(--ink);white-space:nowrap}
-.brand svg{color:var(--accent)}
-.brand span{font-weight:500;color:var(--text)}
-nav{align-self:stretch;min-height:40px;gap:clamp(18px,2vw,38px)}
+header{--gold:var(--focus);padding:0 2.1vw;background:var(--side);flex-wrap:wrap;justify-content:space-between;gap:0 clamp(26px,3.25vw,69px);min-height:62px;flex:none;border-bottom:1px solid var(--border)}
+.brand{gap:10px;font:550 17px/1 "Segoe UI Variable Display","Segoe UI",sans-serif;letter-spacing:-.01em;color:var(--ink)}
+.brand .crest{height:45px}
+.brand .wordmark{height:19px}
+.brand span{margin-left:-3px}
+#mainnav{align-self:stretch;min-height:40px;gap:min(.7vw,22px)}
+#mainnav [hidden]{display:none}
 nav button,.tabs button{align-self:stretch;display:grid;align-items:center;position:relative;font-weight:600;color:var(--muted);white-space:nowrap}
-#mainnav button{grid-auto-flow:column;gap:7px}
+#mainnav button{grid-auto-flow:column;gap:8px;padding-inline:clamp(9px,1.05vw,24px);transition:color .16s ease-out}
 #mainnav svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linejoin:round;stroke-linecap:round}
-#mainnav button[aria-current=page]{background:linear-gradient(transparent 16%,color-mix(in srgb,var(--accent) 10%,transparent))}
-@media(max-width:1180px){
- #mainnav svg{display:none}
-}
-@media(min-width:681px) and (max-width:980px){
- header{justify-content:space-between}
- #mainnav{font-size:13px}
- header .actions{margin-left:0;gap:9px}
- header .brand span{display:none}
-}
-@media(max-width:360px){
- header #mainnav{gap:4px;font-size:12px}
-}
-nav button:hover,.tabs button:hover,#connection:hover,#connection[aria-current=page]{color:var(--ink)}
-nav button[aria-current=page],.tabs button[aria-pressed=true]{color:var(--accent)}
+nav button:hover,.tabs button:hover,#compact:hover,#fontButton:hover{color:var(--ink)}
+#mainnav button[aria-current=page]{color:var(--gold);font-weight:750}
+#mainnav button[aria-current=page] svg{stroke-width:2}
+.tabs button[aria-pressed=true]{color:var(--accent)}
 nav button:after,.tabs button:after{content:"";height:3px;background:currentColor;position:absolute;bottom:0;left:0;right:0;transform:scaleX(0);transition:transform .2s ease-out}
+#mainnav button:after{inset:auto 7px 0;height:7px;clip-path:polygon(0 65%,40% 65%,50% 0,60% 65%,100% 65%,100% 100%,0 100%)}
 nav button[aria-current=page]:after,.tabs button[aria-pressed=true]:after{transform:scaleX(1)}
-.actions{margin-left:auto;gap:20px;flex-wrap:wrap}
+.actions{gap:20px}
 #connection,#compact{gap:7px;min-height:34px;font-size:13px;white-space:nowrap}
+#connection{color:var(--ink);padding-left:20px;position:relative}
+#connection:before{content:"";position:absolute;left:0;height:20px;border-left:1px solid var(--edge)}
+#connection:hover,#connection[aria-current=page],#compact[aria-pressed=true]{color:var(--gold)}
 #connection i{width:8px;height:8px;border-radius:50%;background:var(--muted)}
 #connection.online i{background:var(--accent)}
-#compact{padding:0 10px;border-radius:5px;border:1px solid var(--rail);color:var(--muted)}
-#compact:hover{background:var(--hover)}
-#compact[aria-pressed=true]{border-color:var(--accent);color:var(--accent)}
+.compact header{min-height:48px}
+.compact .brand{font-size:16px}
+.compact .crest{height:34px}
+.compact .wordmark{height:17px}
+@media(max-width:1450px){
+ header{column-gap:2.4vw;padding-inline:1.8vw}
+ #mainnav{gap:.25vw}
+ #mainnav button{padding-inline:.88vw}
+ .actions{gap:15px}
+}
+@media(max-width:1320px){
+ #mainnav{font-size:13px}
+ #mainnav button{gap:6px;padding-inline:.8vw}
+ #mainnav svg{width:17px;height:17px}
+ .brand{font-size:16px}
+ .brand .wordmark{height:17px}
+ .actions{gap:12px}
+ #connection{padding-left:12px}
+}
+@media(max-width:1210px){
+ #mainnav svg{display:none}
+ #mainnav button{padding-inline:1vw}
+}
+@media(max-width:1080px){
+ .brand span{display:none}
+ header{column-gap:2vw}
+}
+@media(max-width:940px){
+ .brand .crest{height:32px}
+ .brand .wordmark{height:15px}
+ #fontButton span,#compact span,#connection svg{display:none}
+ #compact,#fontButton{min-width:28px;justify-content:center}
+ #connection{padding-left:10px;font-size:12px}
+}
+@media(max-width:810px){
+ header{padding-inline:13px;column-gap:12px}
+ .brand{gap:4px}
+ #mainnav button{padding-inline:6px}
+ #mainnav button:after{inset-inline:3px}
+}
+@media(max-width:740px){
+ #mainnav{font-size:12px}
+ #mainnav button{padding-inline:4px}
+ .actions{gap:8px}
+}
+@media(max-width:680px){
+ header{padding:7px var(--gutter) 0;gap:3px}
+ #mainnav{order:3;width:100%;justify-content:space-between;flex-wrap:wrap;gap:0;font-size:clamp(11px,2.7vw,14px)}
+ #mainnav button{padding-inline:0;min-height:40px}
+ #mainnav button:after{inset-inline:0}
+}
 #warning{background:var(--warn);color:var(--focus);padding:7px var(--gutter);font-size:13px;max-height:22vh;overflow:auto}
 main{min-height:0;flex:1}
 footer{padding:5px var(--gutter);min-height:31px;justify-content:space-between;gap:12px;font-size:12px;color:var(--muted);border-top:1px solid var(--border);background:var(--side)}
@@ -367,7 +410,6 @@ th button{width:100%;min-height:34px}
 }
 @media(max-width:1060px){
  :root{--gutter:16px}
- header{gap:4px 3.5vw}.brand{font-size:17px}.brand svg{width:25px}
  .match{grid-template-columns:216px minmax(0,1fr)}
  .tools{padding:12px 12px 0}.list-title{gap:2px}.list-title h1{font-size:17px}.list-title h1 span{font-size:13px}
  .game{padding:11px 10px;gap:8px;grid-template-columns:27px minmax(0,1fr)}
@@ -387,7 +429,6 @@ th button{width:100%;min-height:34px}
 }
 @media(max-width:920px){
  :root{--pad:7px;--group:46px;--gutter:12px}
- .actions{gap:12px}header{gap:4px 3vw}
  .metric-grid{grid-template-columns:minmax(110px,1.6fr) repeat(2,minmax(54px,1fr)) minmax(65px,1fr) minmax(62px,.8fr)}
  .metric-grid>:nth-child(2){display:none}
  .metric summary span:first-child{font-size:13px;gap:3px}
@@ -402,8 +443,6 @@ th button{width:100%;min-height:34px}
  .toolbar select{width:124px;padding-inline:4px}
  .line{gap:6px}
 }
-.compact header{min-height:48px}
-.compact .brand svg{height:26px}
 .compact #detail{padding-block:10px}
 .compact .tools{padding-top:10px}
 .compact .game{padding-block:8px}
@@ -454,12 +493,6 @@ th button{width:100%;min-height:34px}
 @media(max-width:680px){
  :root{--gutter:12px;--pad:5px;--group:0px}
  body{overflow:auto;height:auto;min-height:100vh}
- header{flex-wrap:wrap;justify-content:space-between;gap:0;padding:9px var(--gutter) 0}
- .brand{gap:4px;font-size:16px}
- .actions{gap:10px}
- #compact,#connection{gap:4px;font-size:12px}
- #compact{padding:0 6px}
- nav{order:3;width:100%;min-height:42px;gap:32px}
  .match,.players{display:block}
  .games{border:0;border-bottom:1px solid var(--border)}
  .tools{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:5px 7px;padding:8px var(--gutter) 0}
@@ -520,12 +553,8 @@ th button{width:100%;min-height:34px}
  #sheet td:first-child button{max-width:124px;white-space:normal}
  #sheet td,#sheet th{padding-inline:6px}
  #sheet td:nth-child(n+2){min-width:42px}
- #compact svg{display:none}
 }
 @media(min-width:570px) and (max-width:680px) and (max-height:460px){
- header{padding-top:0;gap:0 16px}
- nav{width:auto;order:0;gap:16px}
- .actions{order:1}
  .tools,.compact .tools{grid-template-columns:1.4fr .85fr 1fr;align-items:center;padding:5px var(--gutter)}
  .list-title{grid-column:auto;margin:0}
  .list-title h1{font-size:14px}
@@ -619,8 +648,8 @@ button.phase[aria-pressed=true] b{color:var(--accent)}
 }
 /* Font selection stays legible even if the chosen face has unusual metrics. */
 #fontButton{display:flex;align-items:center;min-height:34px;gap:6px;font:13px/1.35 var(--system-font);color:var(--text);white-space:nowrap}
-#fontButton b{font:600 17px/1 "Segoe UI",sans-serif;letter-spacing:-.05em;color:inherit}
-#fontButton:hover,#fontClose:hover,#fontReset:hover{color:var(--accent)}
+#fontButton b{font:650 16px/1 "Segoe UI",sans-serif;letter-spacing:-.035em;color:inherit}
+#fontClose:hover,#fontReset:hover{color:var(--accent)}
 #fontDialog{margin:auto;width:min(456px,calc(100% - 24px));max-height:calc(100dvh - 24px);padding:20px 22px 18px;border-radius:12px;border:1px solid var(--edge);background:var(--side);color:var(--text);font:14px/1.4 var(--system-font);box-shadow:0 20px 60px #0006}
 #fontDialog::backdrop,#youthDialog::backdrop{background:rgb(3 10 20 / 68%)}
 #openYouth,#clubKits{margin-left:8px;padding:4px;color:var(--accent);font-weight:650}
@@ -728,16 +757,7 @@ button.phase[aria-pressed=true] b{color:var(--accent)}
 #fontApply{background:var(--accent);color:var(--base);font-weight:700}
 #fontApply:hover:not(:disabled){background:#8cecd9}
 #fontApply:focus-visible{outline-color:var(--base)}
-@media(max-width:719px){
- #fontButton span{display:none}
- #fontButton{min-width:28px;justify-content:center}
-}
-@media(max-width:840px){
- .brand span{display:none}
-}
 @media(max-width:420px){
- .actions{gap:6px}
- #fontButton{min-width:25px}
  #fontDialog{padding-inline:14px}
  .font-actions button{padding-inline:14px}
 }
@@ -834,6 +854,8 @@ button.phase[aria-pressed=true] b{color:var(--accent)}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 @media(forced-colors:active){
  .board::before{display:none}
+ .brand svg{forced-color-adjust:none;background:var(--side)}
+ #mainnav button[aria-current=page]:after,#connection.online i{background:Highlight;forced-color-adjust:none}
  .level::after{width:var(--filled);background:CanvasText;forced-color-adjust:none}
  :focus-visible{outline-color:Highlight}
  .game[aria-pressed=true],tr[aria-selected=true],button[aria-pressed=true]{outline:2px solid Highlight;outline-offset:-2px}
