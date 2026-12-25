@@ -15,6 +15,7 @@ const page=read('index.html').replace('/*STYLE*/',read('style.css'))
   .replace('/*SEASON*/',read('season.js')).replace('/*SEASON_VIEW*/',read('season-view.js'))
   .replace('/*SEASON_STYLE*/',read('season.css'))
   .replace('/*TRAINING_STYLE*/',read('training.css')).replace('/*TRAINING*/',read('training.js'))
+  .replace('/*SOCIAL_STYLE*/',read('social.css')).replace('/*SOCIAL*/',read('social.js'))
   .replace('/*APP*/',read('app.js'))
 
 function snapshot(n){
@@ -34,6 +35,216 @@ function snapshot(n){
 }
 
 const photo='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+test('Social timeline refreshes from the native watcher and threads fan conversations',async t=>{
+  const browser=await chromium.launch({executablePath:process.env.QA_BROWSER||undefined})
+  t.after(()=>browser.close())
+  const p=await browser.newPage({viewport:{width:1280,height:800},offline:true})
+  const errors=[]
+  p.on('pageerror',e=>errors.push(e.message))
+  p.setDefaultTimeout(3500)
+  await p.setContent(page)
+  await p.evaluate(()=>{
+    window.chrome??={}
+    window.requests=[]
+    window.chrome.webview={postMessage:v=>window.requests.push(v)}
+  })
+  const load=v=>p.evaluate(v=>receive(v),v)
+  const data=snapshot(2)
+  data.save.imported_unix_ms=123
+  await load(data)
+  await load({face_revision:1,faces:{1:{name:'가나다',cutout:photo}}})
+  const el=s=>p.locator(s)
+  await el('[data-page=social]').click()
+  const calls=()=>p.evaluate(()=>window.requests.filter(x=>x.social))
+  assert.deepEqual(await calls(),[{id:1,social:'feed',revision:123}])
+  const fans=[{name:'수비 팬',handle:'defence',voice:'무실점을 좋아한다.'},
+    {name:'골잡이',handle:'goals',voice:'공격을 좋아한다.'}]
+  const event={key:'date-m',date:'2024-11-01',club:'팀 <B>',logo:99,
+    game:{opponent:'상대',home:false,competition:'컵',scored:3,conceded:1},
+    players:[{uid:1,name:'가나다',goals:2,assists:0}]}
+  const local={caption:'승리 <img src=x>',posts:[
+    {author:'defence',text:'혼잣말',reply:false,recall:{text:'전에 했던 말',date:'2024-10-01',subject:'시즌 첫 골'}},
+    {author:'defence',text:'구단 답글',reply:true}]}
+  const threads=[{event,local},{event:{...event,key:'date-a',game:null,transfer:'return'},local},
+    {event:{...event,key:'date-t',game:null,sessions:['수비'],recovery:1},local}]
+  const feed={threads,fans,model:'test',ready:true,jobs:{'date-m':null,'date-t':'요청 실패'}}
+  await load({social:{...feed,id:1}})
+  assert.match(await el('.so-rail').innerText(),/AI 반응 자동 생성/)
+  assert.match(await el('.so-stream').innerText(),/AI 반응 작성 중/)
+  assert.equal(await el('.so-error').innerText(),'요청 실패')
+  assert.equal(await el('.so-match strong').innerText(),'1 – 3')
+  assert.equal(await el('.so-media fm-face img').count(),3)
+  assert.equal(await el('#page img[src=x]').count(),0)
+  assert.equal(await el('.so-week h3').innerText(),'수비')
+  await el('[data-so-replies="date-m-base"]').click()
+  assert.equal(await el('.so-replies p').innerText(),'구단 답글')
+  await el('.so-replies [data-so-author]').click()
+  assert.match(await el('.so-bio').innerText(),/무실점/)
+  await el('.so-recall summary').first().click()
+  assert.match(await el('.so-recall').first().innerText(),/전에 했던 말/)
+  await el('[data-so-back]').click()
+  await el('[data-so-tab=moves]').click()
+  assert.equal(await el('.so-move b').innerText(),'WELCOME BACK')
+  assert.equal(await el('.so-match').count(),0)
+  await el('#so-event').selectOption('date-m')
+  assert.equal((await calls()).length,1)
+  await load({social:{updated:122}})
+  assert.equal((await calls()).length,1)
+  await load({social:{updated:123}})
+  assert.deepEqual((await calls())[1],{social:'feed',id:2,revision:123})
+  await load({social:{id:1,error:'stale'}})
+  assert.doesNotMatch(await el('#page').innerText(),/stale/)
+  threads[0].extra={caption:'후속 글',usage:[111,222],posts:[
+    {author:'defence',text:'한 골은 아쉽다'},
+    {author:'goals',text:'세 골이면 됐지!',parent:0},
+    {author:'defence',text:'그래도 무실점이 좋잖아',parent:1},
+    {author:'goals',text:'다음에는 네 골',reply:true},
+    {author:'defence',text:'실점도 줄이자',parent:3},
+    {author:'goals',text:'그건 동의',parent:4}]}
+  await load({social:{...feed,id:2}})
+  assert.match(await el('#page').innerText(),/후속 글/)
+  assert.equal(await el('[data-so-ai]').count(),0)
+  assert.equal(await el('#so-event').inputValue(),'date-m')
+  assert.deepEqual(await el('.so-dialogue .so-target span').allTextContents(),['@defence','@goals'])
+  await el('[data-so-replies="date-m-ai-p0"]').click()
+  assert.equal(await el('.so-dialogue').count(),0)
+  await el('[data-so-replies="date-m-ai"]').click()
+  await el('[data-so-replies="date-m-ai-p3"]').click()
+  assert.deepEqual(await el('.so-dialogue p').allTextContents(),['실점도 줄이자','그건 동의'])
+  await el('.so-dialogue [data-so-author=goals]').click()
+  assert.deepEqual(await el('.so-stream blockquote').allTextContents(),['한 골은 아쉽다','실점도 줄이자'])
+  assert.equal(await el('.so-stream .so-post').count(),3)
+  assert.equal(await el('.so-rail [data-so-author=goals] .so-count').innerText(),'3건')
+  await el('[data-so-back]').click()
+  assert.deepEqual((await calls()).map(x=>x.social),['feed','feed'])
+  await el('[data-so-replies="date-m-ai-p0"]').click()
+  await el('#so-event').selectOption('')
+  for(const width of [930,760,390,320]){
+    await p.setViewportSize({width,height:680})
+    assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth&&$('page').scrollWidth<=$('page').clientWidth+1),'overflow at '+width)
+  }
+  await load({static:true,...data})
+  assert.ok(await el('[data-page=social]').isHidden())
+  assert.deepEqual(errors,[])
+})
+
+test('SNS separates newsroom predictions, rivals, pressure and rumours from club announcements',async t=>{
+  const browser=await chromium.launch({executablePath:process.env.QA_BROWSER||undefined})
+  t.after(()=>browser.close())
+  const p=await browser.newPage({viewport:{width:1280,height:840},offline:true})
+  const errors=[]
+  p.on('pageerror',e=>errors.push(e.message))
+  p.setDefaultTimeout(4000)
+  await p.setContent(page)
+  const data=snapshot(2)
+  data.save.imported_unix_ms=500
+  const fans=['teamdesk','clubcolumn','marketdesk','rival','regular'].map((handle,i)=>({
+    name:'계정 '+i,handle,voice:'의견을 나눕니다.',role:i<3?'press':i===3?'rival':'fan'
+  }))
+  const xi=['GK','DCL','DC','DCR','MR','MCR','MCL','ML','AMC','STCL','STCR']
+  const players=xi.map((slot,i)=>({uid:i+1,name:'Player '+i}))
+  const threads=[
+    {kind:'lineup',kickoff:'2025-01-12',contest:6,slots:xi,alternative:{name:'다른 선수'}},
+    {kind:'rumour',games:6,starts:1},{kind:'manager',mood:'out',form:['L','D','L','W','L']}
+  ].map(story=>({event:{story,players,key:story.kind,date:'2025-01-10',club:'가상팀'},
+    local:{caption:'기자 의견',posts:[{author:'regular',text:'질문'},{author:'rival',text:'원정 팬 의견',parent:0}]}}))
+  await p.evaluate(({data,threads,fans})=>{
+    window.chrome??={}
+    window.chrome.webview={postMessage:()=>{}}
+    receive(data)
+    navigate('social')
+    receive({social:{id:1,ready:true,model:'test',threads,fans,budget:{limit:1000,rate:1800,used:992,blocked:true,held:1}}})
+  },{data,threads,fans})
+  const el=s=>p.locator(s)
+  assert.equal(await el('.so-field .so-spot').count(),11)
+  assert.deepEqual(await el('.so-field>div').nth(2).locator('.so-spot small').allTextContents(),['ML','MCL','MCR','MR'])
+  assert.match(await el('.so-contest').innerText(),/다른 선수/)
+  assert.match(await el('.so-rail').innerText(),/992 \/ 1,000원/)
+  assert.match(await el('.so-rail').innerText(),/AI 예산 보호 중/)
+  await el('[data-so-tab=club]').click()
+  assert.equal(await el('.so-post').count(),0)
+  await el('[data-so-tab=press]').click()
+  assert.equal(await el('.so-stream .so-press').count(),3)
+  await el('[data-so-tab=rival]').click()
+  assert.equal(await el('.so-stream .so-rival').count(),3)
+  await el('[data-so-tab=manager]').click()
+  assert.match(await el('.so-form').innerText(),/경질론 확산/)
+  await el('[data-so-tab=moves]').click()
+  assert.match(await el('.so-rumour').innerText(),/미확인/)
+  await el('.so-rail .so-directory').selectOption('teamdesk')
+  assert.match(await el('.so-bio').innerText(),/가상 기자/)
+  assert.equal(await el('.so-field').count(),1)
+  await el('[data-so-back]').click()
+  for(const width of [960,760,390,320]){
+    await p.setViewportSize({width,height:720})
+    assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth&&$('page').scrollWidth<=$('page').clientWidth+1),'overflow at '+width)
+  }
+  assert.deepEqual(errors,[])
+})
+
+test('Verified local stories follow the active match, appear once in SNS and never request generation',async t=>{
+  const browser=await chromium.launch({executablePath:process.env.QA_BROWSER||undefined})
+  t.after(()=>browser.close())
+  const p=await browser.newPage({viewport:{width:1280,height:850},offline:true})
+  p.setDefaultTimeout(5000)
+  const errors=[]
+  p.on('pageerror',e=>errors.push(e.message))
+  await p.setContent(page)
+  const data=snapshot(3)
+  data.save.imported_unix_ms=10
+  data.save.source='club 20241031.fm'
+  data.save.club_id=1
+  const match=data.save.history.matches[0]
+  const key=match.date+'-m-'+match.id+'-2-0-1'
+  const story={event:key,title:'어느 날의 약속',text:'교체로 다시 두 골',evidence:[1,0],lines:[
+    {date:'2024-10-31',handle:'deckchair',name:'소파 감독님',text:'조건을 걸었던 원문'},
+    {date:match.date,handle:'deckchair',name:'접이식 의자',text:'오늘부터 개명합니다.'}
+  ]}
+  data.terraces={stories:{0:story},echoes:{0:{...story,title:'30분 기시감'}},awards:{2024:story},alias:'접이식 의자'}
+  data.terraces.archive={branch:1,files:1,saves:1,since:'2024-10-31',games:3,extra:0,pending:false}
+  await p.evaluate(data=>{
+    window.chrome??={}
+    window.sent=[]
+    window.chrome.webview={postMessage:m=>window.sent.push(m)}
+    receive(data)
+  },data)
+  const el=s=>p.locator(s)
+  assert.match(await el('#detail .stand-note').innerText(),/어느 날의 약속/)
+  assert.match(await p.evaluate(()=>Stands.award(save,'2024')),/올해의 박제/)
+  assert.equal(await p.evaluate(()=>Stands.award(save,'2023')),'')
+  assert.match(await p.evaluate(()=>Stands.paper(games[0])),/올해의 박제/)
+  assert.match(await p.evaluate(()=>Stands.rematch({current:games[0],previous:games[1]})),/30분 기시감/)
+  assert.equal(await p.evaluate(()=>Stands.rematch({current:games[0],previous:games[2]})),'')
+  const thread={event:{key,date:match.date,club:'테스트 팀',logo:99,players:[],game:{opponent:'상대팀',home:true,scored:0,conceded:1,competition:'리그'}},
+    local:{caption:'경기 종료',posts:[]},extra:{caption:'분석',posts:[]}}
+  const social={threads:[thread],ready:true,fans:[{name:'소파 감독님',handle:'deckchair',voice:'전술에 관심'}]}
+  await el('[data-page=social]').click()
+  await p.evaluate(social=>receive({social:{...social,id:1}}),social)
+  assert.equal(await el('.so-moment').count(),1)
+  assert.match(await el('.so-original').innerText(),/조건을 걸었던 원문/)
+  assert.match(await el('.so-rail [data-so-author=deckchair]').innerText(),/접이식 의자/)
+  await el('#so-event').selectOption(key)
+  await el('#page').evaluate(node=>node.scrollTop=125)
+  data.save.imported_unix_ms++
+  data.save.source='club 20241101.fm'
+  Object.assign(data.terraces.archive,{files:2,saves:3,games:4,extra:1,recent:[['club 20241101.fm','2024-11-01'],['club 20241031.fm','2024-10-31']]})
+  await p.evaluate(({data,social})=>{receive(data);receive({social:{...social,id:2}})},{data,social})
+  assert.match(await el('.so-rail .so-archive').innerText(),/기억 이어짐[\s\S]*파일 2개 · 저장 3회 · 공식전 4경기[\s\S]*이전 저장본에서 1경기 추가/)
+  assert.equal(await el('#so-event').inputValue(),key)
+  assert.equal(await el('#page').evaluate(node=>node.scrollTop),125)
+  await el('.so-moment [data-so-author]').first().click()
+  assert.equal(await el('.so-moment').count(),1)
+  data.save.imported_unix_ms++
+  data.terraces={archive:{branch:2,files:1,saves:1,since:'2024-11-01',games:3,extra:0,pending:false,separate:true}}
+  await p.evaluate(({data,social})=>{receive(data);receive({social:{...social,id:3}})},{data,social})
+  assert.equal(await el('.so-moment').count(),0)
+  assert.match(await el('.so-rail .so-archive').innerText(),/별도 진행/)
+  assert.doesNotMatch(await el('.so-rail').innerText(),/접이식 의자/)
+  assert.equal(await el('#so-event').inputValue(),'')
+  assert.deepEqual(await p.evaluate(()=>sent.filter(m=>m.social).map(m=>m.social)),['feed','feed','feed'])
+  assert.deepEqual(errors,[])
+})
+
 test('Linked pack uses internal UID and name, reuses portraits, and cannot leak stale photos',async t=>{
   const browser=await chromium.launch({executablePath:process.env.QA_BROWSER||undefined})
   t.after(()=>browser.close())

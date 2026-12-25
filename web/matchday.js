@@ -73,6 +73,7 @@ const Matchday=(()=>{
      <div><h3>${tally}</h3><p>${esc(club.name)}의 기록은 ${esc(copy.numbers)}.</p></div>
      <div class="md-print-stats">${rows}</div>
     </div>
+    ${i===f.us?Stands.paper(f):''}
     <div class="md-imprint"><span>경기일 ${fmtDate(f.date)}</span><span>저장 경기 기록으로 만든 가상 신문</span></div>
    </article>`
   }

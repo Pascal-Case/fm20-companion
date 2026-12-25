@@ -153,6 +153,7 @@ const Rematch=(()=>{
     <small>저장본 전체 · 모든 대회 · 홈·원정</small>
    </div>
    ${pair.incomplete?'<div class="muted">구단이나 경기일을 확인할 수 없는 기록은 제외했습니다.</div>':''}
+   ${Stands.rematch(pair)}
    <div class="rm-meetings" role="group" aria-label="선발을 볼 경기">${meeting(pair.previous,0)}${meeting(pair.current,1)}</div>
    <div class="rm-body"><section class="rm-team"></section><section class="rm-info">${stats(pair.stats)}</section></div>`
   bindLineup(root,pair)

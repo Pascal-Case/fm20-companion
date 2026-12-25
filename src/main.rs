@@ -18,9 +18,11 @@ mod medical;
 mod profile;
 mod savegame;
 mod setpieces;
+mod social;
 mod sources;
 mod squad;
 mod tactics;
+mod terraces;
 mod training;
 mod training_view;
 mod ui;
@@ -74,14 +76,29 @@ struct Reading {
 // updated live readings and the persisted save cache contain no image bytes.
 #[derive(Serialize)]
 struct Table {
+    terraces: terraces::Board,
     squad: squad::Squad,
     save: Option<savegame::Snapshot>,
     logos: logos::Logos,
 }
 
 impl Table {
-    fn new(folder: &Path, squad: &squad::Squad, save: Option<&savegame::Snapshot>) -> Self {
+    fn new(
+        dir: &Path,
+        folder: &Path,
+        squad: &squad::Squad,
+        save: Option<&savegame::Snapshot>,
+        started: u64,
+        transfer_update: bool,
+    ) -> Self {
+        let terraces = save
+            .map(|s| terraces::observe(dir, folder, squad, s, started))
+            .unwrap_or_default();
+        if transfer_update && let Some(s) = save {
+            social::record_changes(dir, s);
+        }
         Self {
+            terraces,
             squad: squad.clone(),
             save: save.cloned(),
             logos: logos::load(folder, save),
@@ -183,6 +200,7 @@ fn collect(
     let mut db = history::History::open(dir);
     let mut synced = 0;
     let mut sent_observations = None;
+    let started = now();
     let mut retry_db = 0;
     let mut db_error = None;
     let mut reader = None;
@@ -214,7 +232,14 @@ fn collect(
             if tx
                 .send(Update {
                     reading: initial,
-                    table: Some(Table::new(&folder, squad, src.snapshot.as_ref())),
+                    table: Some(Table::new(
+                        dir,
+                        &folder,
+                        squad,
+                        src.snapshot.as_ref(),
+                        started,
+                        src.transfer_update,
+                    )),
                     trends: None,
                     observed_history: None,
                 })
@@ -327,8 +352,16 @@ fn collect(
         let on_board = r.screen.as_ref().is_some_and(|s| s.board.is_some());
         let table = if !once && sent != src.revision {
             sent = src.revision;
-            src.current()
-                .map(|s| Table::new(&folder, s, src.snapshot.as_ref()))
+            src.current().map(|s| {
+                Table::new(
+                    dir,
+                    &folder,
+                    s,
+                    src.snapshot.as_ref(),
+                    started,
+                    src.transfer_update,
+                )
+            })
         } else {
             None
         };
@@ -383,6 +416,10 @@ fn run() -> Result<()> {
         );
     fs::create_dir_all(&dir)?;
     let args: Vec<_> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a.starts_with("--social-")) {
+        let _writer = lock(&dir)?;
+        return social::command(&dir, &args);
+    }
     if args
         .iter()
         .any(|a| a == "--analyze-save" || a == "--output")
@@ -438,6 +475,7 @@ fn main() {
     if let Err(err) = run() {
         if std::env::args().any(|s| {
             s.starts_with("--youth-")
+                || s.starts_with("--social-")
                 || matches!(
                     s.as_str(),
                     "--once" | "--status" | "--export" | "--analyze-save" | "--output"

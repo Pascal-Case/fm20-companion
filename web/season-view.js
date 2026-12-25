@@ -320,6 +320,7 @@ const Season = (() => {
   if(history?.warning)content+=`<p class="sn-warn">${esc(history.warning)}</p>`
   if(history?.matches?.length){
    const ctx=scope(s)
+   if(!manual&&Number(state.start)===7)content+=Stands.award(s,state.year)
    content+=ctx.controls
    content+=ctx.list.length?summary(ctx)+compare(ctx)+review(ctx.list):empty('선택한 장소·전술·진행 방식에 맞는 경기가 없습니다.')
   }else content+=empty(pending==='preview'?'저장본의 경기 기록을 읽고 있습니다.':'조회할 경기 기록이 없습니다. 다른 저장본을 선택해 보세요.')

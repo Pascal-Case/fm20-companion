@@ -170,6 +170,7 @@ fn validate_output(path: &Path) -> Result<()> {
                 | "current.json"
                 | "appearance.json"
                 | "training.json"
+                | "social_moves.json"
                 | GOALS
                 | "last_match.json"
                 | "history_from.json"

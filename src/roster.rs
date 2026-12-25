@@ -39,7 +39,7 @@ impl Tracker {
     pub(super) fn resolve(
         &self,
         candidates: Vec<Candidate<'_>>,
-    ) -> Result<(Vec<Player>, Option<u32>)> {
+    ) -> Result<(Vec<Player>, Option<u32>, Vec<u32>)> {
         let mut seen = HashSet::new();
         let mut identified = HashSet::new();
         let mut matches = 0;
@@ -54,6 +54,7 @@ impl Tracker {
             }
         }
         let mut players = vec![];
+        let mut departures = vec![];
         for c in candidates {
             let team = num(c.record, 34);
             let academy = votes.get(&team).is_some_and(|n| *n >= 4);
@@ -70,6 +71,13 @@ impl Tracker {
                 );
             }
             if team != self.club && !academy && !c.links.contains(&self.club) {
+                // A known ID now has an external contract or no team. Missing
+                // identities and loans are deliberately not departures.
+                if old.is_some()
+                    && (c.links.contains(&team) || (team == u32::MAX && c.links.is_empty()))
+                {
+                    departures.push(uid);
+                }
                 continue;
             }
             ensure!(seen.insert(uid), "선수 ID 중복 · 기존 명단 유지");
@@ -98,7 +106,7 @@ impl Tracker {
             "같은 경력의 선수단인지 확인할 수 없어 기존 명단 유지"
         );
         players.sort_by_key(|p| p.uid);
-        Ok((players, Some(self.club)))
+        Ok((players, Some(self.club), departures))
     }
 }
 
@@ -233,7 +241,8 @@ mod tests {
                 })
                 .collect::<Vec<_>>()
         };
-        let (players, club) = tracker.resolve(candidates()).unwrap();
+        let (players, club, departures) = tracker.resolve(candidates()).unwrap();
+        assert_eq!(departures, [10]);
         assert_eq!(club, Some(1));
         assert_eq!(players[0].name, "Label 1");
         assert_eq!(

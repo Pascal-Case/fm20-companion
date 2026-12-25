@@ -30,6 +30,8 @@ fn document() -> String {
         .replace("/*YOUTH*/", include_str!("../web/youth.js"))
         .replace("/*TRAINING_STYLE*/", include_str!("../web/training.css"))
         .replace("/*TRAINING*/", include_str!("../web/training.js"))
+        .replace("/*SOCIAL_STYLE*/", include_str!("../web/social.css"))
+        .replace("/*SOCIAL*/", include_str!("../web/social.js"))
         .replace("/*REPLAY*/", include_str!("../web/replay.js"))
         .replace("/*MATCHDAY_STYLE*/", include_str!("../web/matchday.css"))
         .replace("/*MATCHDAY*/", include_str!("../web/matchday.js"))
@@ -58,6 +60,7 @@ pub fn export(dir: &Path) -> Result<()> {
         o.remove("baseline");
         o.remove("tactical_settings");
         o.remove("management");
+        o.remove("departures");
         if let Some(matches) = o
             .get_mut("history")
             .and_then(|h| h["matches"].as_array_mut())
@@ -221,6 +224,7 @@ fn settings_bridge(
     web: &ICoreWebView2,
     dir: &Path,
     requests: mpsc::SyncSender<Option<Request>>,
+    social: mpsc::SyncSender<crate::social::Request>,
     roster: mpsc::SyncSender<u64>,
 ) -> Result<i64> {
     let families = fonts::installed();
@@ -245,6 +249,18 @@ fn settings_bridge(
                 args.WebMessageAsJson(&mut payload)?;
             }
             let json = webview2_com::take_pwstr(payload);
+            if let Ok(job) = serde_json::from_str::<crate::social::Request>(&json) {
+                let id = job.id();
+                if social.try_send(job).is_err() {
+                    let _ = send(
+                        &sender,
+                        &serde_json::json!({"social":{
+                            "id":id,"error":"이전 SNS 작업이 진행 중입니다. 잠시 후 다시 시도하세요."
+                        }}),
+                    );
+                }
+                return Ok(());
+            }
             if let Ok(request) = serde_json::from_str::<ReplaceRoster>(&json) {
                 if roster.try_send(request.replace_roster).is_err() {
                     let _ = send(&sender, &serde_json::json!({"roster_busy":true}));
@@ -368,7 +384,10 @@ pub fn show(rx: &Receiver<Update>, dir: &Path, roster: mpsc::SyncSender<u64>) ->
         // WebView thread, serialized and isolated from the collector.
         let (requests, jobs) = mpsc::sync_channel(4);
         let (results, replies) = mpsc::channel();
-        let settings_token = settings_bridge(&web, dir, requests.clone(), roster)?;
+        // The feed stays available while the separate save watcher waits for OpenAI.
+        let auto_social = crate::social::watch(dir, results.clone());
+        let social = crate::social::worker(dir, results.clone());
+        let settings_token = settings_bridge(&web, dir, requests.clone(), social, roster)?;
         let data_dir = dir.to_path_buf();
         let graphics_folder = crate::documents().ok();
         let file_worker = std::thread::spawn(move || {
@@ -437,6 +456,10 @@ pub fn show(rx: &Receiver<Update>, dir: &Path, roster: mpsc::SyncSender<u64>) ->
                 while let Ok(update) = rx.try_recv() {
                     if let Some(table) = update.table {
                         send(&web, &table)?;
+                        if table.save.is_some() {
+                            // A single wakeup is enough. The watcher reads the newest cache.
+                            let _ = auto_social.try_send(());
+                        }
                     }
                     if let Some(trends) = update.trends {
                         send(&web, &serde_json::json!({"trends":trends}))?;

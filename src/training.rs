@@ -235,15 +235,15 @@ pub fn individual(b: &[u8]) -> Option<Individual> {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Plan {
-    weeks: Vec<Week>,
+    pub(crate) weeks: Vec<Week>,
     groups: Option<Groups>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct Week {
-    start: String,
+pub(crate) struct Week {
+    pub(crate) start: String,
     name: String,
     // Seven consecutive days, three slots per day.
-    sessions: [[u16; 3]; 7],
+    pub(crate) sessions: [[u16; 3]; 7],
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Groups {

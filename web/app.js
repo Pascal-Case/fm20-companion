@@ -106,6 +106,7 @@ function rememberMatch(){
 }
 
 function receive(v){
+ if('social' in v)return Social.receive(v.social)
  if('face_revision' in v)return Faces.receive(v)
  if(v.roster_busy){rosterAction='busy';updateRosterNotice();return}
  if('season' in v)return Season.receive(v.season)
@@ -121,7 +122,8 @@ function receive(v){
  if(v.static){
   offline=true
   document.querySelector('[data-page=training]').hidden=true
-  if(page==='training')page='match'
+  document.querySelector('[data-page=social]').hidden=true
+  if(page==='training'||page==='social')page='match'
  }
  if('squad' in v){
   // Keep the original input and composition session alive across WebView messages.
@@ -130,6 +132,7 @@ function receive(v){
   rememberMatch()
   logos=v.logos||{}
   squad=v.squad; save=v.save; games=save?.history?.matches||[]; trends=v.trends||{}
+  if(save&&v.terraces)save.terraces=v.terraces
   Training.observe(null)
   const title=`FM20 Companion /*VERSION*/ · ${save?.history?games.length+'경기':'경기 분석 대기'} · ${squad?.players?.length??0}명`
   if(document.title!==title)document.title=title
@@ -146,6 +149,7 @@ function receive(v){
   }else if(page==='match')render()
   else if(page==='season')Season.update()
   else if(page==='training')Training.update()
+  else if(page==='social')Social.open()
   if(page!=='season' && active && active!=='#query')focusControl(document.querySelector(active)||$('profileName')||$('query')||$('latest'))
  }else if(v.observed_history){
   observedHistory=v.observed_history
@@ -185,6 +189,7 @@ function render(){
  if(page==='season')Season.open()
  if(page==='players')players()
  if(page==='training')Training.open()
+ if(page==='social')Social.open()
  if(page==='live')live()
  if(page==='source')sources()
 }
@@ -396,6 +401,7 @@ function matchDetail(){
  loadBadges($('detail'))
  const tabs=[['numbers','주요 지표'],['duel','양 팀 비교'],['tactics','전술'],['lineup','선수 기록'],['form','최근 흐름']]
  $('detail').insertAdjacentHTML('beforeend',`
+ ${Stands.result(f)}
  <div class="tabs">${tabs.map(([id,label])=>`<button data-detail="${id}" aria-pressed="${detail===id}">${label}</button>`).join('')}
  ${goals.length?`<button id="toggleGoals" aria-expanded="${showGoals}" aria-controls="scorers">득점자</button>`:''}
  <button class="skip" id="toSelection">선택한 경기로 이동</button>

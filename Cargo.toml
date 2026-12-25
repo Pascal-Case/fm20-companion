@@ -27,6 +27,8 @@ windows = { version = "0.62", features = [
 flate2 = "1"
 rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
 webview2-com = "0.39.1"
+dotenvy = "0.15"
+ureq = { version = "3.6", default-features = false, features = ["native-tls-no-default"] }
 
 [profile.release.package.windows]
 opt-level = 0

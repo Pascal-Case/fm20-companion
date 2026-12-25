@@ -1,5 +1,7 @@
 # Keep saves, exports, reports and local build output out of Git by default.
 /*
+**/.env
+**/.env.*
 !/.gitignore
 !/Cargo.toml
 !/Cargo.lock
@@ -29,6 +31,8 @@
 !/web/matchday.js
 !/web/rematch.css
 !/web/rematch.js
+!/web/social.css
+!/web/social.js
 !/tests/
 /tests/*
 !/tests/analysis.test.cjs

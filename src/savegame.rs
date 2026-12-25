@@ -68,6 +68,8 @@ pub struct Snapshot {
     pub player_schema: u8,
     #[serde(default)]
     pub club_id: Option<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub departures: Vec<u32>,
     pub source: String,
     pub source_size: u64,
     pub file_modified_unix_ms: u64,
@@ -340,7 +342,7 @@ fn parse_players(
     year: u16,
     base: &Squad,
     prior: Option<&roster::Tracker>,
-) -> Result<(Vec<Player>, Option<u32>)> {
+) -> Result<(Vec<Player>, Option<u32>, Vec<u32>)> {
     let d = dictionary(data)?;
     let mut wanted = HashMap::new();
     if prior.is_none() {
@@ -437,7 +439,7 @@ fn parse_players(
         }
     }
     found.sort_by_key(|p| p.uid);
-    Ok((found, club))
+    Ok((found, club, vec![]))
 }
 // Contract references can include the parent, loan and future teams.
 // They must repeat THIS player's ordinal. Never label every link as employment.
@@ -709,7 +711,7 @@ pub(crate) fn read_tracked(
 ) -> Result<Snapshot> {
     let mut archive = open_source(src)?;
     let (data, year, day_code, has_summary_date) = database(&mut archive)?;
-    let (mut players, club_id) = parse_players(&data, year, base, prior)?;
+    let (mut players, club_id, departures) = parse_players(&data, year, base, prior)?;
     drop(data);
     let tactical_settings = club_id.and_then(|team| {
         let table = archive.get("tactics_man", 32 * 1024 * 1024).ok()?;
@@ -752,6 +754,7 @@ pub(crate) fn read_tracked(
         }
     }
     Ok(Snapshot {
+        departures,
         management: Some(management),
         tactical_settings,
         player_schema: PLAYER_SCHEMA,

@@ -6,10 +6,10 @@ use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Shot {
-    side: u8,
+    pub(crate) side: u8,
     uid: u32,
     player: String,
-    minute_zero_based: u8,
+    pub(crate) minute_zero_based: u8,
     second: u8,
     tick: u16,
     code: u16,

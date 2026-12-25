@@ -35,7 +35,7 @@ impl Window {
         (self.team_id == id).then_some(self.from.as_str())
     }
 }
-fn valid_date(s: &str) -> bool {
+pub(crate) fn valid_date(s: &str) -> bool {
     let parts: Vec<_> = s.split('-').collect();
     if parts.len() != 3 || s.len() != 10 || !s.bytes().all(|b| b == b'-' || b.is_ascii_digit()) {
         return false;

@@ -100,6 +100,7 @@ pub struct SourceState {
 type Job = JoinHandle<(Option<Squad>, Result<Snapshot>)>;
 #[derive(Default)]
 pub struct Sources {
+    pub(crate) transfer_update: bool,
     pub squad: Option<Squad>,
     projected: Option<Squad>,
     pub snapshot: Option<Snapshot>,
@@ -304,6 +305,11 @@ impl Sources {
         } else {
             save(dir, "save_squad.json", &s)?;
         }
+        // Wait for the live collector to commit the career branch before posting moves.
+        self.transfer_update = self
+            .snapshot
+            .as_ref()
+            .is_some_and(|previous| crate::social::has_changes(previous, &s));
         self.projected = self
             .squad
             .as_ref()
