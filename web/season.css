@@ -10,9 +10,15 @@
 .season button[data-season]:not([data-mode],[data-i])[aria-pressed=true]{border-color:var(--accent);color:var(--accent);background:var(--selected)}
 .sn-files{max-width:100%;display:grid;grid-template-columns:minmax(0,1fr) auto}
 .sn-files select{width:min(340px,40vw)}
-.sn-filters{display:grid;grid-template-columns:86px 104px minmax(120px,1fr) 112px minmax(144px,1.3fr) 172px auto;gap:10px;align-items:end;margin:16px 0}
+.sn-filters{display:grid;grid-template-columns:108px minmax(126px,1fr) 88px 112px minmax(144px,1.3fr) 172px auto;gap:10px;align-items:end;margin:16px 0}
+#sn-extra{display:contents}
+#sn-filters{display:none}
+#sn-filters svg{transform:rotate(90deg)}
+#sn-filters[aria-expanded=true] svg{transform:rotate(-90deg)}
+#sn-filters[aria-expanded=true]{color:var(--accent);border-color:currentColor}
+.sn-filters button{justify-content:center;text-align:center}
 .sn-filters label{display:grid;gap:5px}
-.sn-summary{padding:16px 20px;background:linear-gradient(105deg,var(--pitch),var(--side) 48%);border:1px solid var(--border);border-radius:12px}
+.sn-summary{padding:16px 20px;background:var(--side);border-block:1px solid var(--border)}
 .sn-heading h2{font-size:18px}
 .sn-heading small{margin-left:4px;white-space:nowrap}
 .sn-goal input{width:75px;font-size:14px}
@@ -35,10 +41,12 @@
 .sn-summary dl div:nth-child(-n+2) dd{font-size:18px;font-weight:750}
 .season #sn-apply{background:var(--accent);color:var(--base);border-color:var(--accent);font-weight:700}
 .season #sn-apply:hover{background:var(--ink);border-color:var(--ink)}
+.season #sn-apply:focus-visible{outline-color:var(--base)}
 .sn-race{gap:8px 28px;margin-top:16px;border-top:1px solid var(--border);padding-top:12px;color:var(--muted)}
 .sn-race b{margin-left:3px}
 .sn-warn,#sn-message:not(:empty){color:var(--focus);font-size:13px;padding-block:8px}
-.sn-compare .tabs{gap:24px;min-height:46px;margin:12px 0;overflow-x:auto;flex-wrap:nowrap}
+.sn-compare .tabs{gap:0 24px;min-height:46px;margin:12px 0}
+.sn-compare .tabs button{flex:none;min-height:42px;justify-content:center}
 .sn-compare tr:has(button:enabled){cursor:pointer}
 .sn-players{margin:10px 0;gap:16px}
 .sn-players select{max-width:260px}
@@ -83,14 +91,18 @@
  .sn-summary-body{grid-template-columns:minmax(185px,1fr) minmax(390px,1.5fr);gap:3%}
  .sn-summary dd{font-size:14px}
  .sn-summary dt{font-size:12px}
- .sn-filters{grid-template-columns:74px 94px minmax(140px,1fr) 102px minmax(140px,1.2fr) 166px auto;gap:7px}
+ .sn-filters{grid-template-columns:100px minmax(128px,1fr) 78px 102px minmax(138px,1.2fr) 166px auto;gap:7px}
  .sn-compare .tabs{gap:18px}
  .season table{font-size:13px}
  .season td,.season th{padding-inline:7px}
 }
 @media(max-width:940px){
- .sn-filters{grid-template-columns:1fr 1fr 1.7fr 1fr}
- .sn-filters label:nth-child(5){grid-column:span 2}
+ .sn-filters{grid-template-columns:1fr 2fr auto auto}
+ #sn-filters{display:flex;align-items:center;gap:4px}
+ #sn-extra{display:grid;grid-column:1/-1;grid-template-columns:1fr 1fr 2fr 1.5fr;gap:8px;order:1}
+ #sn-filters[aria-expanded=false]+#sn-extra{display:none}
+ .sn-compare .tabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0;background:var(--side)}
+ .sn-compare .tabs button[aria-pressed=true]{background:var(--selected)}
 }
 @media(max-width:880px){
  .sn-summary dl div:nth-child(-n+2) dd{font-size:14px}
@@ -114,14 +126,14 @@
  .sn-summary dl{margin-top:6px}
  .sn-summary dl div{display:block}
  .sn-summary dd{font-size:13px}
- .sn-filters{grid-template-columns:1fr 1fr}
- .sn-filters label:nth-child(3){grid-column:span 2}
- .sn-filters label:nth-child(5){grid-column:span 2}
- .sn-filters label:nth-child(6){grid-area:3/2/4/3}
- #sn-clear{grid-column:span 2}
+ .sn-filters,#sn-extra{grid-template-columns:minmax(0,1fr) minmax(0,1.4fr)}
  .sn-goal{gap:6px;align-items:flex-end}
  .sn-goal label,.sn-players label{display:grid;gap:3px}
  .sn-race{font-size:13px;gap:6px 12px}
- .sn-compare .tabs{font-size:13px;gap:14px}
+ .sn-compare .tabs button{white-space:normal;text-align:center;padding:4px}
  .season #sn-blank{margin-left:0}
+}
+@media(max-width:419px){
+ .sn-compare .tabs{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .season #sn-filters{padding-inline:3px}
 }

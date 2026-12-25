@@ -372,12 +372,13 @@ const Training=(()=>{
     </select>
     <select id="trOrder" aria-label="훈련 명단 정렬">
      ${[['condition_pct','컨디션 낮은 순'],['satisfaction','훈련 원시 점수 낮은 순'],['sharpness_pct','경기 감각 낮은 순'],['recent','최근 출전 많은 순'],['name','이름순']].map(([k,v])=>`<option value="${k}" ${sorting===k?'selected':''}>${v}</option>`).join('')}
-    </select><b id="trTotal"></b>
+    </select><b id="trTotal" role="status"></b>
    </div>
    <p class="tr-hint">이전 → 현재 점수 · FM 영문 선수 목록 기준으로 점수가 높을수록 <b>불만 → 무난 → 만족 → 매우 만족</b> 순입니다. 부상·재활 중에는 저장된 사유가 FM에서 가려질 수 있습니다.<br>최근 28일 1군 ${m?.club_matches_28d==null?'경기 미확인':m.club_matches_28d+'경기'} · 출전 / 선발 횟수 · 소속팀 외 경기는 제외됩니다. 역할·추가 훈련·복귀일은 추정값입니다.</p>
    <div class="tr-table" role="region" aria-label="선수별 훈련과 최근 출전" tabindex="0"><table><thead><tr>
     ${['선수','훈련 만족도(추정)','불만 시점 · 사유(추정)','컨디션','경기 감각','7일','14일','28일','훈련 역할','추가 집중','치료·재활'].map(t=>`<th scope="col">${t}</th>`).join('')}
    </tr></thead><tbody id="trPlayers"></tbody></table></div>
+   <div id="trEmpty" class="empty" hidden>조건에 맞는 선수가 없습니다.<br><button data-tr="reset">전체 연결 선수 보기</button></div>
   </div>`
  }
  const recovery=p=>p.management?.medical?.recovery_hint
@@ -385,7 +386,10 @@ const Training=(()=>{
   const s=active()
   const first=p=>s.club_id!=null&&p.team_id===s.club_id
   const value=p=>sorting==='satisfaction'?bySatisfaction(p):sorting==='recent'?-(p.management?.club_appearances?.played_28d??-1):p.management?.[sorting]??Infinity
-  const rows=s.players.filter(p=>(selection==='all'||(selection==='first'?first(p):recovery(p)))&&p.name.toLowerCase().includes(query.toLowerCase().trim()))
+  const term=A.fold(query)
+  const rows=s.players.filter(p=>(selection==='all'||(selection==='first'?first(p):recovery(p)))&&A.fold(p.name).includes(term))
+  $('trEmpty').hidden=!!rows.length
+  $('trPlayers').closest('.tr-table').hidden=!rows.length
   rows.sort((a,b)=>(sorting==='name'?0:value(a)-value(b))||a.name.localeCompare(b.name,'ko'))
   const read=rows.filter(satisfaction)
   write($('trTotal'),`${rows.length}명 · 만족도 판독 ${read.length}명`+(read.length?` · 현재 불만 ${read.filter(p=>complaint(p)==='current').length}명 · 과거 불만 ${read.filter(p=>complaint(p)==='past').length}명`:''))
@@ -474,7 +478,7 @@ const Training=(()=>{
   const opened=changed?[]:[...root.querySelectorAll('details[open]')].map(el=>el.id)
   const focus=root.contains(document.activeElement)?document.activeElement.id:''
   const top=changed?0:root.scrollTop
-  const body=!s?empty(pending?'저장본에서 훈련 자료를 읽고 있습니다.':problem?'저장본을 확인하고 다시 시도하세요.':'세이브와 같은 경력의 선수단 HTML이 필요합니다.'):
+  const body=!s?(pending?empty('저장본에서 훈련 자료를 읽고 있습니다.'):`<div class="empty">${problem?'저장본을 확인하고 다시 시도하세요.':'세이브와 같은 경력의 선수단 HTML이 필요합니다.'}${checkSource}</div>`):
    mode==='calendar'?calendar():mode==='players'?players():notes()
   root.innerHTML=`<div class="tr-wrap">${header(s)}${body}</div>`
   if(mode==='players'&&s)playerRows()
@@ -504,6 +508,12 @@ const Training=(()=>{
   const action=b.dataset.tr
   message=''
   if(['calendar','players','notes'].includes(action)){mode=action;paint();return}
+  if(action==='reset'){
+   $('trGroup').value=selection='all'
+   $('trQuery').value=query=''
+   playerRows()
+   return focusControl($('trQuery'))
+  }
   if(action==='refresh'){
    list()
    if(manual)selectFile(manual)

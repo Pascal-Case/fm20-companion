@@ -15,7 +15,7 @@ const RecordsView=(()=>{
   box.onclose=()=>{
    box.remove()
    const target=button.isConnected?button:$(button.id)
-   if(target?.isConnected)target.focus({preventScroll:true})
+   focusControl(target||$('profileName')||$('latest')||$('checkSource'))
   }
   box.showModal()
   return box

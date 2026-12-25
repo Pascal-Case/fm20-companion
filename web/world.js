@@ -194,7 +194,7 @@ const World=(()=>{
  function assets(bundle){
   clearTimeout(timer)
   loading=false
-  if(!['cobham','bridge','bus'].every(k=>typeof bundle?.[k]==='string')||!Array.isArray(bundle?.fans))return
+  if(!['cobham','bridge','bus'].every(k=>typeof bundle?.[k]==='string'&&bundle[k])||!Array.isArray(bundle?.fans))return retry()
   art={fans:bundle.fans}
   for(const key of ['cobham','bridge','bus']){
    const image=new Image()
@@ -206,14 +206,14 @@ const World=(()=>{
  function retry(){
   loading=false
   if(page!=='world')return
-  $('page').innerHTML='<div class="cw-empty">World 배경을 불러오지 못했습니다. <button type="button">다시 시도</button></div>'
+  $('page').innerHTML='<div class="cw-empty" role="alert">World 배경을 불러오지 못했습니다. <button type="button">다시 시도</button></div>'
   $('page').querySelector('button').onclick=open
  }
  function open(){
   close()
   const root=$('page')
   if(!art){
-   root.innerHTML='<div class="cw-empty">경기장 조명을 켜고 있습니다…</div>'
+   root.innerHTML='<div class="cw-empty" role="status">경기장 조명을 켜고 있습니다…</div>'
    if(!window.chrome?.webview){retry();return}
    timer=setTimeout(retry,8000)
    if(!loading){loading=true;window.chrome.webview.postMessage('world-art')}

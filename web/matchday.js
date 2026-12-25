@@ -50,7 +50,7 @@ const Matchday=(()=>{
   body.replaceChildren()
   const target=opener && document.querySelector(opener)
   fixture=route=profile=opener=null
-  focusControl(target||document.getElementById('profileName')||document.getElementById('latest'))
+  focusControl(target||document.getElementById('profileName')||document.getElementById('latest')||document.getElementById('checkSource'))
  }
  get('mdClose').onclick=close
  box.addEventListener('cancel',e=>{e.preventDefault();close()})

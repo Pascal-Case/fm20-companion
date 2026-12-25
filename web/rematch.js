@@ -195,7 +195,7 @@ const Rematch=(()=>{
     updateSelection()
    }
   }
-  if(restoreFocus)focusControl($('openRematch')||$('league'))
+  if(restoreFocus)focusControl($('openRematch')||$('league')||$('checkSource'))
   return true
  }
  return {entry,open,close,defer}

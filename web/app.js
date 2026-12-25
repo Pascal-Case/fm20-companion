@@ -41,8 +41,10 @@ let squad=null, save=null, games=[], roster=[], statusData=null, trends={}, offl
 let observedHistory=[], observationModel=''
 let page='match', detail='numbers', focusPlayer='', query='', group='', order='ca', ascending=false
 let view=A.scope([],filters), notice='', previousMatch=null, showGoals=false
+let matchQuery=''
 let rosterContext=null, selectedRow=null, composing=false, deferred=null
 let seasonOrigin=null
+let sourceOrigin='match'
 const trail=[]
 const compactWindow=matchMedia('(max-height:760px), (max-width:1000px)')
 const narrow=matchMedia('(max-width:680px)')
@@ -60,8 +62,13 @@ function focusControl(node){
  if(!node)return
  node.focus({preventScroll:true})
  const rect=node.getBoundingClientRect()
- const parent=node.closest('#detail,#player,#table')?.getBoundingClientRect()
- if(rect.top<(parent?.top??0) || rect.bottom>(parent?.bottom??innerHeight) || rect.top<0 || rect.bottom>innerHeight){
+ const parent=node.closest('#detail,#player,#table,#gameList')
+ const bounds=parent?.getBoundingClientRect()
+ const sticky=parent?.id==='table'?parent.querySelector('thead th'):
+  !narrow.matches&&node.closest('#sheet,#rematch')?parent?.querySelector('.tabs'):null
+ const top=sticky&&!node.closest('thead')?sticky.getBoundingClientRect().bottom:bounds?.top
+ if(rect.top<(top??0) || rect.bottom>(bounds?.bottom??innerHeight) || rect.top<0 || rect.bottom>innerHeight ||
+    rect.left<(bounds?.left??0)||rect.right>(bounds?.right??innerWidth)){
   node.scrollIntoView({block:'nearest',inline:'nearest'})
  }
 }
@@ -73,7 +80,7 @@ function currentControl(){
  if(e.matches('summary'))return `[data-metric="${e.parentElement.dataset.metric}"] summary`
  const item=e.closest('[data-metric]')
  const prefix=item?`[data-metric="${item.dataset.metric}"] `:e.matches('.game')?'#gameList ':''
- for(const k of ['detail','match','select','sort','player','jump']){
+ for(const k of ['detail','match','select','profile','sort','player','jump']){
   if(e.dataset[k])return `${prefix}button[data-${k}="${CSS.escape(e.dataset[k])}"]`
  }
  return null
@@ -99,7 +106,7 @@ function rememberMatch(){
  if(!list)return
  previousMatch={
   key:view.fixture && A.key(view.fixture), first:view.list[0] && A.key(view.list[0]),
-  pinned:view.pinned,filters:{...filters},detail,control:currentControl(),
+  pinned:view.pinned,filters:{...filters},matchQuery,detail,control:currentControl(),
   shapeSide:panel.querySelector('.tactics-body')?.dataset.shapeSide,
   stage:panel.querySelector('.tactics-body')?.dataset.stage,
   top:list.scrollTop,left:list.scrollLeft,detailTop:panel.scrollTop,windowTop:window.scrollY,
@@ -126,14 +133,17 @@ function receive(v){
  }
  if(v.static){
   offline=true
-  document.querySelector('[data-page=training]').hidden=true
-  document.querySelector('[data-page=social]').hidden=true
-  if(page==='training'||page==='social')page='match'
+  for(const name of ['training','social','world']){
+   document.querySelector(`#mainnav [data-page=${name}]`).hidden=true
+   if(page===name)page='match'
+  }
  }
  if('squad' in v){
   // Keep the original input and composition session alive across WebView messages.
   if(composing){deferred=v;return}
   const active=currentControl()
+  const input=active==='#matchQuery'&&$('matchQuery')
+  const caret=input&&[input.selectionStart,input.selectionEnd,input.selectionDirection]
   rememberMatch()
   logos=v.logos||{}
   squad=v.squad; save=v.save; games=save?.history?.matches||[]; trends=v.trends||{}
@@ -156,7 +166,8 @@ function receive(v){
   else if(page==='training')Training.update()
   else if(page==='social')Social.open()
   else if(page==='world')World.update()
-  if(page!=='season' && active && active!=='#query')focusControl(document.querySelector(active)||$('profileName')||$('query')||$('latest'))
+  if(page!=='season' && active && active!=='#query')focusControl(document.querySelector(active)||$('profileName')||$('query')||$('latest')||$('checkSource'))
+  if(caret)$('matchQuery')?.setSelectionRange(...caret)
  }else if(v.observed_history){
   observedHistory=v.observed_history
  }else if(v.trends){
@@ -166,6 +177,8 @@ function receive(v){
  }else{
   statusData=v
   if(!seasonOrigin?.live)Training.observe(v)
+  // A new installation can receive readings indefinitely before the first squad.
+  if(!$('page').className)render()
  }
  status()
 }
@@ -176,6 +189,7 @@ function status(){
  write($('status'),c.label)
  const source=seasonOrigin?.live?'직접 선택 · '+save.source:page==='season'?Season.source():null
  write($('source'),source||`${s?.save_status||'저장 기준'}   ${ts(save?.file_modified_unix_ms)}   ·   ${save?.players?.length??0}명 연결   ·   ${save?.history?games.length+'경기':'경기 분석 대기'}`)
+ if($('setupStatus'))write($('setupStatus'),s?.save_status||'')
  write($('timing'),offline?'오프라인 분석':`${c.board}   ·   화면 확인 ${ts(r?.last_success_unix_ms)}`)
  const warnings=[...(source?[]:[notice,r?.history_error,save?.history?.warning,s?.save_status?.includes('보류')?s.save_status:null]), c.stale?'화면 갱신이 지연되고 있습니다. 마지막 관측값을 표시합니다.':''].filter(Boolean)
  if(page==='players')updateRosterNotice()
@@ -192,6 +206,8 @@ function render(){
  GoalReplay.close(false)
  document.querySelectorAll('[data-page]').forEach(b=>b.setAttribute('aria-current',b.dataset.page===page?'page':'false'))
  $('page').className=page
+ const current=document.querySelector('header [aria-current=page]')
+ $('page').setAttribute('aria-label',page==='source'?'수집 상태와 자료 출처':current.textContent.trim())
  if(page==='match')matches()
  if(page==='season')Season.open()
  if(page==='players')players()
@@ -203,11 +219,26 @@ function render(){
 }
 
 function updateSelection(){
- for(const button of $('gameList').querySelectorAll('.game')){
-  const current=button.dataset.match===A.key(view.fixture)
-  button.tabIndex=current?0:-1
-  button.setAttribute('aria-pressed',String(current))
+ const list=$('gameList')
+ const current=view.fixture&&A.key(view.fixture)
+ const find=A.fold(matchQuery).replaceAll('-','.')
+ let first,chosen,count=0
+ for(const [i,button] of list.querySelectorAll('.game').entries()){
+  const selected=button.dataset.match===current
+  const f=view.list[i]
+  const hidden=!!find&&!A.fold(opponent(f).name+' '+f.date).replaceAll('-','.').includes(find)
+  if(button.hidden!==hidden)button.hidden=hidden
+  button.tabIndex=-1
+  button.setAttribute('aria-pressed',String(selected))
+  if(!button.hidden){
+   first??=button
+   if(selected)chosen=button
+   count++
+  }
  }
+ if(first)(chosen||first).tabIndex=0
+ write($('matchCount'),count)
+ $('noMatchFound').hidden=!find||!!count||!view.list.length
  const b=$('latest')
  b.setAttribute('aria-pressed',String(!view.pinned))
  write(b,view.pinned?'선택 경기 고정':'최신 경기 따라가기')
@@ -330,22 +361,42 @@ function fixtureButton(f){
  </span></button>`
 }
 
+const checkSource='<button id="checkSource">수집 상태와 파일 확인'+arrow+'</button>'
+function setupGuide(){
+ if(offline)return '<div class="setup"><h1>이 보고서에는 경기 기록이 없습니다.</h1><p>Windows 앱에서 저장본을 확인하세요.</p>'+checkSource+'</div>'
+ const step=(done,name,info)=>`<li data-ready="${!!done}"><span>${done?'확인됨':'확인 필요'}</span><div><h2>${name}</h2><p>${info}</p></div></li>`
+ const rosterInfo=squad?esc(squad.source||'전체 명단')+' · '+squad.players.length+'명':
+  '이름, 포지션, 현재 기량, 잠재 기량을 포함해 전체 명단을 UTF-8 웹 페이지로 내보내세요. 파일은 <b>문서\\Sports Interactive\\Football Manager 2020</b>에 둡니다.'
+ const saveInfo=save?esc(save.source||'저장본')+' · '+ts(save.file_modified_unix_ms):
+  '같은 경력의 게임을 Football Manager 2020 폴더 아래 <b>games</b>에 저장하세요. 가장 최근에 수정한 .fm 파일을 확인합니다.'
+ return `<section class="setup"><h1>${save&&squad?'아직 분석할 경기가 없습니다':'경기 분석을 시작하려면'}</h1>
+ <p>${save&&squad?'경기를 마치고 게임을 저장하면 확인된 기록이 이곳에 표시됩니다.':'선수단 명단과 저장본이 연결되면 경기 기록을 자동으로 읽습니다.'}</p>
+ <ol>${step(squad,'선수단 HTML',rosterInfo)}${step(save,'게임 저장본',saveInfo)}</ol>
+ <p id="setupStatus" role="status"></p>${checkSource}</section>`
+}
 function matches(){
+ if(!games.length){
+  $('page').innerHTML=setupGuide()
+  return
+ }
  const list=view.list
  const competitions=[...new Set(games.map(f=>f.competition))]
  const options=(items,value)=>items.map(([id,label])=>`<option value="${esc(id)}" ${id===value?'selected':''}>${esc(label)}</option>`).join('')
  $('page').innerHTML=`<aside class="games"><div class="tools">
  ${seasonOrigin?'<button id="backSeason">← 시즌 결산으로 돌아가기</button>':''}
  ${trail.length?`<button id="backCompare">${arrow}비교하던 경기로 돌아가기</button>`:''}
- <div class="list-title"><h1>경기 기록 <span>${save?.history?list.length:'확인 중'}</span></h1>
+ <div class="list-title"><h1>경기 기록 <span id="matchCount" role="status">${list.length}</span></h1>
  <button id="latest" ${list.length?'':'disabled'}></button></div>
  ${view.fixture?'<button class="skip" id="toStats">경기 상세로 건너뛰기</button>':''}
+ <label class="search match-search">${searchIcon}<input id="matchQuery" type="search" autocomplete="off" value="${esc(matchQuery)}" aria-label="상대 팀 또는 날짜로 경기 찾기" aria-describedby="searchHint" placeholder="상대 팀 또는 날짜 찾기"></label>
  <select id="league" aria-label="대회 선택">${options([['','모든 대회'],...competitions.map(c=>[c,c])],filters.league)}</select>
  <div class="scope-tools">
  <select id="venue" aria-label="우리 팀 경기 장소">${options([['','홈·원정'],['0','홈'],['1','원정']],filters.venue)}</select>
  <select id="limit" aria-label="분석 경기 수">${options([[5,'5경기'],[10,'10경기']],filters.limit)}</select></div>
- <div class="guide"><span>상대 팀 · 대회</span><span>홈 – 원정 · 결과</span></div></div>
- <div class="game-list" id="gameList" tabindex="-1" aria-label="경기 선택, 방향키로 이동">${list.map(fixtureButton).join('')||empty(games.length?'조건에 맞는 경기가 없습니다.':'경기 기록 대기 중')}</div></aside>
+ <div class="guide"><span>상대 팀 · 대회</span><span>홈 – 원정 · 결과</span></div>
+ <small id="searchHint">검색은 목록에만 적용됩니다.</small></div>
+ <div class="game-list" id="gameList" tabindex="-1" role="group" aria-label="경기 선택, 방향키로 이동">${list.map(fixtureButton).join('')||empty('조건에 맞는 경기가 없습니다.')}
+ <div id="noMatchFound" class="empty" hidden>일치하는 경기가 없습니다.<br><button id="clearMatch">검색 지우기</button></div></div></aside>
  <section id="detail" tabindex="-1"></section>`
  loadBadges($('gameList'))
  updateSelection()
@@ -367,7 +418,7 @@ function matches(){
  revealSelection()
 }
 function revealSelection(){
- const button=$('gameList').querySelector('[aria-pressed=true]')
+ const button=$('gameList').querySelector('.game[tabindex="0"]')
  if(!button)return
  const box=$('gameList'), rect=button.getBoundingClientRect(), parent=box.getBoundingClientRect()
  if(rect.top<parent.top)box.scrollTop+=rect.top-parent.top
@@ -380,9 +431,7 @@ function matchDetail(){
  const f=view.fixture
  $('detail').dataset.us=f?.us??''
  if(!f){
-  $('detail').innerHTML=games.length
-   ? `<div class="empty">선택한 대회와 장소에 해당하는 경기가 없습니다.<br><button id="resetScope">전체 경기 보기</button></div>`
-   : empty(!squad?'선수단 HTML을 기다리고 있습니다. 상단 상태에서 설정을 확인하세요.':save?.history?.warning||'세이브를 분석하면 이곳에 지난 경기와 주요 지표가 표시됩니다.')
+  $('detail').innerHTML='<div class="empty">선택한 대회와 장소에 해당하는 경기가 없습니다.<br><button id="resetScope">전체 경기 보기</button></div>'
   return
  }
  const crest=(x,i)=>`<div class="club">${badge('clubs',x.club_uid,i)}<div><h2>${esc(x.name)}</h2><small>${i?'원정':'홈'}${f.us===i?' <b>내 팀</b>':''}</small></div></div>`
@@ -406,25 +455,31 @@ function matchDetail(){
  if(frames.length)$('playGoals').onclick=()=>{
   Rematch.close(false)
   const trigger=$('playGoals')
-  if(!trigger || !view.fixture || A.key(view.fixture)!==A.key(f))return focusControl($('league'))
+  if(!trigger || !view.fixture || A.key(view.fixture)!==A.key(f))return focusControl($('league')||$('checkSource'))
   GoalReplay.start(trigger,view.fixture===f?frames:A.goalFrames(view.fixture))
  }
  loadBadges($('detail'))
  RecordsView.match($('detail'),games,f,Season.startMonth())
  const tabs=[['numbers','주요 지표'],['duel','양 팀 비교'],['tactics','전술'],['lineup','선수 기록'],['form','최근 흐름']]
+ const formGuide=view.recent.slice(0,5).reverse()
+ const formStrip=`<span class="form-strip" aria-hidden="true">${formGuide.map(outcome).join('')}</span>`
  $('detail').insertAdjacentHTML('beforeend',`
  ${Stands.result(f)}
- <div class="tabs">${tabs.map(([id,label])=>`<button data-detail="${id}" aria-pressed="${detail===id}">${label}</button>`).join('')}
+ <div class="tabs" role="group" aria-label="경기 상세">${tabs.map(([id,label])=>`<button data-detail="${id}" aria-controls="sheet">${label}${id==='form'?formStrip:''}</button>`).join('')}
  ${goals.length?`<button id="toggleGoals" aria-expanded="${showGoals}" aria-controls="scorers">득점자</button>`:''}
  <button class="skip" id="toSelection">선택한 경기로 이동</button>
- <small>${esc(selectorLabel())} · ${filters.limit}경기</small></div>
+ <small>${esc(selectorLabel())}</small></div>
  ${view.sameDay.length?`<p class="muted">같은 날짜의 다른 ${view.sameDay.length}경기는 순서를 알 수 없어 집계에서 제외했습니다.</p>`:''}
  <div id="sheet"></div>`)
- if(detail==='numbers')numbers(f)
- if(detail==='duel')duel(f)
- if(detail==='tactics')tactics(f)
- if(detail==='lineup')lineup(f)
- if(detail==='form')form(f)
+ $('detail').querySelector('[data-detail=form]').title=`선택 경기까지 ${formGuide.length}경기 · ${formGuide.map(verdict).join(' → ')}`
+ showDetail()
+}
+function showDetail(){
+ const f=view.fixture
+ if(!f)return
+ for(const b of $('detail').querySelectorAll('[data-detail]'))b.setAttribute('aria-pressed',String(b.dataset.detail===detail))
+ const draw={numbers,duel,tactics,lineup,form}
+ draw[detail](f)
 }
 
 function compare(label,a,b,percentage=false){
@@ -670,19 +725,20 @@ const KitStudio=(()=>{
 function players(){
  const groups=[['','현재 명단'],['named','기간 내 경기 명단'],['team','주요 팀'],['changed','기량 변동'],['played','기간 내 출전'],['prospect','21세 이하']]
  if(group==='faces'&&!Faces.available())group=''
- $('page').innerHTML=`<section class="roster"><div class="toolbar"><h1>선수단 <span id="count"></span></h1>
- <label class="search">${searchIcon}<input id="query" value="${esc(query)}" type="search" placeholder="선수 이름 검색" aria-label="선수 이름 검색"></label>
+ $('page').innerHTML=`<section class="roster"><div class="toolbar"><h1>선수단 <span id="count" role="status"></span></h1>
+ <label class="search">${searchIcon}<input id="query" value="${esc(query)}" type="search" placeholder="선수 검색" aria-label="선수 이름 검색" autocomplete="off"></label>
  <select id="group" aria-label="선수 필터">${groups.map(([k,t])=>`<option value="${k}" ${group===k?'selected':''}>${t}</option>`).join('')}
  <option value="faces" ${group==='faces'?'selected':''} ${Faces.available()?'':'hidden'}>페이스팩 등록 선수</option></select></div>
- <div class="hint"><span id="rangeHint"></span><br><span id="abilityHint"></span>
+ <div class="hint roster-info"><div><span id="rangeHint"></span><br><span id="abilityHint"></span></div>
+ <div class="roster-tools">
  <button id="clubKits" aria-haspopup="dialog" hidden>첼시 유니폼</button>
  ${!offline && window.chrome?.webview?'<button id="openYouth" aria-haspopup="dialog" aria-controls="youthDialog">유망주 생성 조정</button>':''}
  <button id="rc-styles" aria-haspopup="dialog" hidden>닮은꼴 유망주</button>
  <button id="showRosterNotice" aria-controls="rosterNotice" hidden>명단 알림 보기</button>
- <button id="moreColumns">다른 열 보기 →</button></div>
+ <button id="moreColumns">다른 열 보기 →</button></div></div>
  <div id="rosterNotice" hidden><span id="rosterText" role="status"></span>
  <button id="applyRoster" hidden>최신 전체 명단으로 교체</button><button id="dismissRoster">닫기</button></div>
- <div class="scroll" id="table" tabindex="-1"></div></section><aside id="player" tabindex="-1"></aside>`
+ <div class="scroll" id="table" tabindex="-1"></div></section><aside id="player" aria-label="선수 상세" tabindex="-1"></aside>`
  updateHint()
  playerTable()
 }
@@ -705,6 +761,7 @@ function inGroup(p){
  }
 }
 let tableRows=[]
+const cardIcon='<svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="3.5" y="2" width="13" height="16" rx="2"/><circle cx="10" cy="7" r="2.2"/><path d="M6.5 13c0-3.6 7-3.6 7 0M6.5 15h7"/></svg>'
 function playerTable(){
  const rows=group==='faces'?A.players(squad,save,view,true).filter(Faces.has):roster.filter(inGroup)
  rows.sort((a,b)=>{
@@ -715,7 +772,9 @@ function playerTable(){
  })
  const cols=smallTable.matches?[columns[0],['appearances','출전'],...columns.slice(8),...columns.slice(2,5),columns[1],...columns.slice(5,8)]:columns
  const cell=(p,k)=>{
-  if(k==='name')return `<button data-select="${p.key}" aria-haspopup="dialog" title="선수 카드 보기">${face(p)}${esc(p.name)}</button>`
+  if(k==='name')return `<div class="player-cell">
+   <button data-profile="${p.key}" aria-controls="player" title="선수 기록 보기 · 위아래 방향키로 이동">${face(p)}${esc(p.name)}</button>
+   <button data-select="${p.key}" aria-haspopup="dialog" aria-label="${esc(p.name)} 선수 카드 보기" title="선수 카드 보기">${cardIcon}</button></div>`
   if(k==='ca'||k==='pa')return `<b class="rating">${level(p[k],200,k)}</b>`
   if((k==='goals'||k==='assists')&&p[k]>0)return `<b class="${k}">${p[k]}</b>`
   if(k==='change')return delta(p.change)
@@ -723,10 +782,11 @@ function playerTable(){
   return esc(p[k])
  }
  const table=$('table')
- table.innerHTML=`<table><thead><tr>${cols.map(([k,l])=>`<th ${k===order?`aria-sort="${ascending?'ascending':'descending'}"`:''}>${k==='appearances'?l:`<button data-sort="${k}">${l}${order===k?sortIcon:''}</button>`}</th>`).join('')}</tr></thead>
+ table.innerHTML=`<table aria-label="선수별 기록"><thead><tr>${cols.map(([k,l])=>`<th scope="col" ${k===order?`aria-sort="${ascending?'ascending':'descending'}"`:''}>${k==='appearances'?l:`<button data-sort="${k}">${l}${order===k?sortIcon:''}</button>`}</th>`).join('')}</tr></thead>
  <tbody>${rows.map(p=>`<tr data-select="${p.key}">
  ${cols.map(([k])=>`<td>${cell(p,k)}</td>`).join('')}</tr>`).join('')}</tbody></table>
- <div id="noPlayers" class="empty" hidden>표시할 선수가 없습니다. 검색어나 필터를 변경하세요.</div>`
+ <div id="noPlayers" class="empty" hidden>
+ ${roster.length?'조건에 맞는 선수가 없습니다.<br><button id="resetPlayers">검색과 필터 초기화</button>':'선수단 명단을 확인할 수 없습니다.'+checkSource}</div>`
  const nodes=table.querySelectorAll('tbody tr')
  tableRows=rows.map((p,i)=>({p,node:nodes[i]}))
  selectedRow=null
@@ -751,8 +811,10 @@ function filterPlayers(force=false){
 function selectPlayer(row,force=false){
  if(!force && selectedRow===row)return
  selectedRow?.node.removeAttribute('aria-selected')
+ selectedRow?.node.querySelector('[data-profile]').removeAttribute('aria-current')
  selectedRow=row
  selectedRow?.node.setAttribute('aria-selected','true')
+ selectedRow?.node.querySelector('[data-profile]').setAttribute('aria-current','true')
  focusPlayer=row?.p.key
  infoPlayer()
  $('player').scrollTop=0
@@ -868,15 +930,19 @@ function live(){
  $('page').innerHTML=`<section class="live-wrap">
  <h1>실시간 <span id="connectionLabel"></span></h1>
  <select id="observation" aria-label="포메이션 관측 기록" hidden></select>
- <p id="liveHint" class="hint"></p>
+ <p id="liveHint" class="hint" role="status"></p>
+ <section id="liveWaiting" class="waiting" hidden>
+ <h2>${offline?'저장된 경기 분석':'전광판 대기'}</h2>
+ <p>${offline?'이 보고서에는 저장 시점의 기록만 포함됩니다.':'FM에서 경기를 열고 양 팀 이름과 점수가 있는 전광판을 화면에 표시하세요. 저장된 경기 기록은 경기 분석에서 볼 수 있습니다.'}</p>
+ ${checkSource}</section>
  <div id="observed" hidden>
  <h2><span id="boardHeading">최근 전광판</span> <small id="lastSeen"></small></h2>
  <div class="board"><div class="scores"><div class="club">${iconShirt(0)}<div><h3 id="home"></h3><small id="homeShape"></small></div></div>
- <div class="final"><div id="liveScore"></div><small id="clock"></small></div>
+ <div class="final"><div id="liveScore" role="status"></div><small id="clock"></small></div>
  <div class="club">${iconShirt(1)}<div><h3 id="away"></h3><small id="awayShape"></small></div></div></div></div>
  <div class="measures">${liveStats.map(([key,label])=>`<div id="${key}">${compare(label,null,null)}<small></small></div>`).join('')}</div>
  <section id="shapeObservations"></section>
- <h2>점수 변화 관측</h2><div id="changes"></div>
+ <h2>점수 변화 관측</h2><div id="changes"></div><p id="noChanges" class="muted">기록된 점수 변화가 없습니다.</p>
  <p class="muted">점수는 화면에서 읽은 잠정값입니다. 경기 분석은 세이브에서 확인한 기록을 사용합니다.</p>
  </div></section>`
 }
@@ -892,6 +958,7 @@ function updateLive(c){
  write($('liveHint'),archive?'보관된 화면 관측 기록입니다. 최근 전광판을 선택하면 현재 수집 화면으로 돌아갑니다.':message)
  write($('boardHeading'),archive?'보관한 전광판':'최근 전광판')
  const hidden=offline||!o
+ $('liveWaiting').hidden=!hidden
  if($('observed').hidden!==hidden)$('observed').hidden=hidden
  if(hidden)return
  updateObservations(o)
@@ -906,13 +973,14 @@ function updateLive(c){
   node.querySelectorAll('strong').forEach((e,i)=>{
    const x=i?b:a
    write(e,key==='possession'?pct(x):num(x))
-   const bar=node.querySelectorAll('i')[i],width=Number((a+b?100*x/(a+b):0).toFixed(3))+'%'
+  const bar=node.querySelectorAll('i')[i],width=Number((a+b?100*x/(a+b):0).toFixed(3))+'%'
    if(bar.style.width!==width)bar.style.width=width
   })
   write(node.querySelector('small'),m?'확인 '+ts(m.observed_unix_ms):'패널 미확인')
  }
  const changes=$('changes')
  const list=o.score_changes||[]
+ $('noChanges').hidden=!!list.length
  while(changes.children.length>list.length)changes.lastChild.remove()
  list.forEach((v,i)=>{
   if(!changes.children[i])changes.insertAdjacentHTML('beforeend','<div class="line"><span></span><b></b></div>')
@@ -923,11 +991,17 @@ function updateLive(c){
 }
 
 function sources(){
- const labels=['FM 연결','전광판','마지막 전광판 확인','마지막 화면 확인','상태','저장 파일','수정 시각','가져온 시각','선수 연결','상세 경기','명단 기준','HTML 수정 시각','세이브 이력']
- $('page').innerHTML=`<div class="live-wrap"><h1>수집 상태와 자료 출처 <span>FM20 Companion /*VERSION*/</span></h1>
- ${labels.map(x=>`<div class="line"><span>${x}</span><b></b></div>`).join('')}
- <p class="muted">처음 연결할 때 이름·포지션·현재 기량·잠재 기량이 포함된 전체 선수단 HTML이 필요합니다. 이후에는 games 폴더에 저장할 때마다 같은 구단의 명단과 기량을 갱신합니다. 급료와 계약 등은 마지막 HTML 기준입니다.</p>
- <p class="muted">체/경은 해당 경기의 표시값입니다. 집계에는 확인된 경기만 포함합니다. — 표시는 자료가 없거나 검증을 보류한 값입니다.</p></div>`
+ const group=(title,labels)=>`<section><h2>${title}</h2><dl>${labels.map(x=>`<div class="line"><dt>${x}</dt><dd></dd></div>`).join('')}</dl></section>`
+ const label=document.querySelector(`#mainnav [data-page="${sourceOrigin}"]`).textContent.trim()
+ $('page').innerHTML=`<div class="live-wrap"><button id="returnSource">${arrow}이전 화면 · ${esc(label)}</button>
+ <h1>수집 상태와 자료 출처 <span>FM20 Companion /*VERSION*/</span></h1>
+ <div class="sources-grid">
+ ${group('FM 화면',['FM 연결','전광판','마지막 전광판 확인','마지막 화면 확인','상태'])}
+ ${group('게임 저장본',['저장 파일','수정 시각','가져온 시각','선수 연결','상세 경기'])}
+ ${group('선수단과 이력',['명단 기준','HTML 수정 시각','세이브 이력'])}
+ <section><h2>기록 읽는 법</h2>
+ <p>명단과 기량은 같은 경력의 저장본을 기준으로 갱신합니다. 급료와 계약은 마지막 HTML 기준입니다.</p>
+ <p>체/경은 해당 경기의 표시값입니다. 자료가 없거나 검증을 보류한 값은 ‘—’로 표시하고 집계에서 제외합니다.</p></section></div></div>`
 }
 function updateSources(c=A.connection(statusData,offline)){
  const r=statusData
@@ -935,7 +1009,7 @@ function updateSources(c=A.connection(statusData,offline)){
   offline?'오프라인 분석':r?.status,save?.source,ts(save?.file_modified_unix_ms),ts(save?.imported_unix_ms),
   `현재 ${squad?.players.length||0}명 · 세이브 연결 ${save?.players.length||0}명`,`${games.length}경기 · 검증 보류 ${save?.history?.skipped??0}경기`,
   squad?.save_uids?.length?'세이브 자동 갱신':squad?.source,ts(squad?.file_modified_unix_ms),r?.history_error||(!offline && Object.keys(trends).length?'SQLite 저장됨':'—')]
- document.querySelectorAll('.source .line b').forEach((node,i)=>write(node,values[i]))
+ document.querySelectorAll('.source dd').forEach((node,i)=>write(node,values[i]))
 }
 
 function restoreRoster(){
@@ -957,7 +1031,8 @@ function useTable(table){
 }
 function openSeasonMatch(f,table){
  const live=table?{save,squad,trends,logos}:null
- seasonOrigin={live,filters:{...filters},pinned:view.pinned,previousMatch,detail,trail:trail.splice(0),focusPlayer}
+ seasonOrigin={live,filters:{...filters},pinned:view.pinned,previousMatch,detail,trail:trail.splice(0),focusPlayer,matchQuery}
+ matchQuery=''
  if(table)useTable(table)
  filters.league=f.competition
  filters.venue=''
@@ -980,10 +1055,12 @@ function leaveSeasonMatch(){
  previousMatch=from.previousMatch
  detail=from.detail
  focusPlayer=from.focusPlayer
+ matchQuery=from.matchQuery
  setScope(from.pinned)
 }
 function navigate(next){
  Rematch.close(false)
+ if(next==='source'&&page!=='source')sourceOrigin=page
  if(page==='match')rememberMatch()
  if(page==='players' && rosterContext){
   restoreRoster()
@@ -993,13 +1070,15 @@ function navigate(next){
  if(seasonOrigin && !['match','players'].includes(next))leaveSeasonMatch()
  if(next!=='players'){tableRows=[];selectedRow=null}
  page=next
+ if(narrow.matches)window.scrollTo(0,0)
+ $('page').scrollTop=0
  render()
  status()
 }
 function focusMatch(){
  const control=previousMatch?.control
  const target=control && document.querySelector(control)
- focusControl(target||document.querySelector('[data-detail][aria-pressed=true]')||$('league'))
+ focusControl(target||document.querySelector('[data-detail][aria-pressed=true]')||$('league')||$('checkSource'))
 }
 function backToMatch(){
  navigate('match')
@@ -1008,6 +1087,7 @@ function backToMatch(){
 function jump(key){
  if(!view.list.some(g=>A.key(g)===key))return
  if(page==='match')rememberMatch()
+ matchQuery=''
  if(previousMatch?.key && previousMatch.key!==key)trail.push(previousMatch)
  restoreRoster()
  setScope(key)
@@ -1025,6 +1105,7 @@ function backCompare(){
  const state=trail.pop()
  if(!state)return
  Object.assign(filters,state.filters)
+ matchQuery=state.matchQuery
  if(!games.some(g=>g.competition===filters.league))filters.league=''
  setScope(state.key,true)
  if(!view.pinned){
@@ -1058,6 +1139,7 @@ function openProfile(){
 }
 function chooseGame(b){
  Rematch.close(false)
+ if(!$('gameList'))return focusControl($('checkSource'))
  previousMatch=null
  setScope(b.dataset.match)
  updateSelection()
@@ -1065,6 +1147,7 @@ function chooseGame(b){
  $('detail').scrollTop=0
  revealSelection()
  status()
+ return b.isConnected?b:$('gameList').querySelector('[aria-pressed=true]')||$('league')||$('checkSource')
 }
 document.addEventListener('click',e=>{
  const b=e.target.closest('button,tr[data-select]')||e.target.closest('tr[data-group-row]')?.querySelector('button:enabled')
@@ -1073,6 +1156,15 @@ document.addEventListener('click',e=>{
  if(b.id==='backSeason')return navigate('season')
  if(d.season)return Season.click(b)
  if(d.tr)return Training.click(b)
+ if(b.id==='returnSource'){
+  navigate(sourceOrigin)
+  const action=$('checkSource')
+  return focusControl(action?.getClientRects().length?action:document.querySelector(`#mainnav [data-page="${page}"]`))
+ }
+ if(b.id==='checkSource'){
+  navigate('source')
+  return focusControl($('returnSource'))
+ }
  if(d.page)return navigate(d.page)
  if(b.id==='openYouth')return Youth.open()
  if(b.id==='clubKits')return KitStudio.open()
@@ -1088,7 +1180,13 @@ document.addEventListener('click',e=>{
  if(b.id==='toStats')return focusControl(document.querySelector('[data-detail]'))
  if(b.id==='toSelection'){
   revealSelection()
-  return focusControl($('gameList').querySelector('[aria-pressed=true]'))
+  return focusControl($('gameList').querySelector('.game[tabindex="0"]')||$('matchQuery'))
+ }
+ if(b.id==='clearMatch'){
+  $('matchQuery').value=matchQuery=''
+  updateSelection()
+  revealSelection()
+  return focusControl($('matchQuery'))
  }
  if(b.id==='toggleGoals'){
   GoalReplay.close(false)
@@ -1098,10 +1196,18 @@ document.addEventListener('click',e=>{
  }
  if(b.id==='moreColumns'){
   const table=$('table')
-  table.scrollLeft=table.scrollLeft?0:table.querySelector('[data-sort=ca]').closest('th').offsetLeft
+  table.scrollLeft=table.scrollLeft?0:table.scrollWidth
   return
  }
+ if(b.id==='resetPlayers'){
+  $('query').value=query=''
+  $('group').value=group=''
+  playerTable()
+  $('table').scrollTo(0,0)
+  return focusControl($('query'))
+ }
  if(b.id==='resetScope'){
+  matchQuery=''
   filters.league=''; filters.venue=''
   changeRange()
   return focusControl($('league'))
@@ -1109,8 +1215,9 @@ document.addEventListener('click',e=>{
  if(b.id==='latest'){
   const pin=view.pinned?null:A.key(view.fixture)
   Rematch.close(false)
-  if(!view.fixture || (pin && pin!==A.key(view.fixture)))return focusControl($('league'))
+  if(!view.fixture || (pin && pin!==A.key(view.fixture)))return focusControl($('league')||$('checkSource'))
   setScope(pin)
+  if(!pin)matchQuery=''
   previousMatch=null
   render()
   status()
@@ -1132,9 +1239,15 @@ document.addEventListener('click',e=>{
  }
  if(d.detail){
   Rematch.close(false)
+  GoalReplay.close(false)
+  if(!view.fixture)return focusControl($('league')||$('checkSource'))
   detail=d.detail
-  matchDetail()
-  focusControl(document.querySelector('[data-detail="'+detail+'"]'))
+  showDetail()
+  // Keep the scoreboard in place unless the sticky tabs cover the new sheet.
+  const panel=$('detail'),tabs=panel.querySelector('.tabs')
+  if(panel.scrollTop>0)panel.scrollTop-=Math.max(0,tabs.getBoundingClientRect().bottom-tabs.nextElementSibling.getBoundingClientRect().top)
+  focusControl(document.querySelector('[data-detail="'+detail+'"]')||$('league')||$('checkSource'))
+  return
  }
  if(d.player){
   rosterContext={query,group,order,ascending,focusPlayer,matchKey:A.key(view.fixture)}
@@ -1144,9 +1257,9 @@ document.addEventListener('click',e=>{
   navigate('players')
   openProfile()
  }
- if(d.select){
-  selectPlayer(tableRows.find(row=>row.p.key===d.select))
-  if(b.tagName==='BUTTON')return Matchday.open(view.fixture,games,selectedRow?.p,b)
+ if(d.select||d.profile){
+  selectPlayer(tableRows.find(row=>row.p.key===(d.select||d.profile)))
+  if(d.select&&b.tagName==='BUTTON')return Matchday.open(view.fixture,games,selectedRow?.p,b)
   openProfile()
  }
  if(d.jump)jump(d.jump)
@@ -1157,24 +1270,58 @@ document.addEventListener('click',e=>{
   focusControl(document.querySelector('[data-sort="'+order+'"]'))
  }
 })
+function moveInGroup(e,items){
+ const index=items.indexOf(e.target)
+ const target={ArrowRight:(index+1)%items.length,ArrowLeft:(index+items.length-1)%items.length,Home:0,End:items.length-1}[e.key]
+ if(Number.isInteger(target)){e.preventDefault();focusControl(items[target])}
+}
 document.addEventListener('keydown',e=>{
  if(document.querySelector('.rc-dialog[open],#chelseaStudio[open]'))return
- if($('fontDialog').open||$('matchday').open||$('youthDialog').open||e.isComposing||e.altKey||e.metaKey||e.ctrlKey)return
+ if($('fontDialog').open||$('youthDialog').open||e.isComposing||e.altKey||e.metaKey||e.ctrlKey)return
+ if($('matchday').open){
+  if(e.target.matches('[data-edition]'))moveInGroup(e,[...document.querySelectorAll('[data-edition]:enabled')])
+  return
+ }
  if(e.key==='Escape'){
+  if(e.target.id==='matchQuery'&&matchQuery){e.preventDefault();$('clearMatch').click();return}
   if(Rematch.close(true)||GoalReplay.close(true)){e.preventDefault();return}
-  if(page==='players' && rosterContext && e.target.id!=='query')backToMatch()
+  if(page==='source')$('returnSource').click()
+  else if(page==='players' && rosterContext && e.target.id!=='query')backToMatch()
   else if(page==='match' && trail.length && e.target.tagName!=='SELECT')backCompare()
   else if(page==='match' && seasonOrigin && e.target.tagName!=='SELECT')navigate('season')
  }
  const b=e.target
+ if(b.id==='query'&&selectedRow&&['ArrowDown','Enter'].includes(e.key)){
+  e.preventDefault()
+  return e.key==='Enter'?openProfile():focusControl(selectedRow.node.querySelector('[data-profile]'))
+ }
+ if(b.matches('#table [data-profile],#table button[data-select]')&&['ArrowUp','ArrowDown','Home','End'].includes(e.key)){
+  const rows=tableRows.filter(row=>!row.node.hidden)
+  const i=rows.findIndex(row=>row.node===b.closest('tr'))
+  const next=({ArrowUp:rows[i-1],ArrowDown:rows[i+1],Home:rows[0],End:rows.at(-1)})[e.key]
+  e.preventDefault()
+  if(!next)return
+  selectPlayer(next)
+  return focusControl(next.node.querySelector(b.dataset.profile?'[data-profile]':'button[data-select]'))
+ }
+ if(b.matches('#mainnav button,[data-detail],.sn-compare [data-mode],.so-tabs button,.tr-meta [data-tr],.cw-place')){
+  const items=[...b.parentNode.querySelectorAll(b.matches('[data-detail]')?'[data-detail]':'button:not([hidden])')]
+  return moveInGroup(e,items)
+ }
+ if(b.id==='matchQuery'&&['ArrowDown','Enter'].includes(e.key)){
+  const target=$('gameList').querySelector('.game:not([hidden])')
+  if(!target)return
+  e.preventDefault()
+  return focusControl(e.key==='Enter'?chooseGame(target):target)
+ }
  if(!b.matches('.game'))return
- const next=({ArrowUp:b.previousElementSibling,ArrowLeft:b.previousElementSibling,
-  ArrowDown:b.nextElementSibling,ArrowRight:b.nextElementSibling,
-  Home:b.parentElement.firstElementChild,End:b.parentElement.lastElementChild})[e.key]
+ const items=[...$('gameList').querySelectorAll('.game:not([hidden])')]
+ const i=items.indexOf(b)
+ const next=({ArrowUp:items[i-1],ArrowLeft:items[i-1],ArrowDown:items[i+1],ArrowRight:items[i+1],
+  Home:items[0],End:items.at(-1)})[e.key]
  if(!(next instanceof HTMLButtonElement))return
  e.preventDefault()
- chooseGame(next)
- focusControl(next.isConnected?next:$('gameList').querySelector('[aria-pressed=true]')||$('league'))
+ focusControl(chooseGame(next))
 })
 document.addEventListener('change',e=>{
  const id=e.target.id
@@ -1191,6 +1338,13 @@ document.addEventListener('change',e=>{
  if(id==='group'){group=e.target.value;playerTable()}
 })
 document.addEventListener('input',e=>{
+ if(e.target.id==='matchQuery'){
+  matchQuery=e.target.value
+  updateSelection()
+  if(matchQuery){$('gameList').scrollTop=0;$('gameList').scrollLeft=0}
+  else revealSelection()
+  return
+ }
  if(page==='training'&&['trQuery','trNote','trDate'].includes(e.target.id))return Training.change(e.target)
  if(e.target.id==='query'){
   query=e.target.value
@@ -1198,23 +1352,25 @@ document.addEventListener('input',e=>{
   $('table').scrollTop=0
  }
 })
-document.addEventListener('compositionstart',e=>{if(e.target.id==='query')composing=true})
+document.addEventListener('compositionstart',e=>{if(['query','matchQuery'].includes(e.target.id))composing=true})
 document.addEventListener('compositionend',e=>{
- if(e.target.id!=='query')return
+ if(!['query','matchQuery'].includes(e.target.id))return
  composing=false
- query=e.target.value
+ if(e.target.id==='query')query=e.target.value
+ else matchQuery=e.target.value
  if(deferred){
   const snapshot=deferred
   deferred=null
   receive(snapshot)
- }else filterPlayers()
+ }else if(e.target.id==='query')filterPlayers()
+ else updateSelection()
 })
 // Chromium can leave a partly visible header clipped when tabbing horizontally.
 document.addEventListener('focusin',e=>{
  if(!e.target.matches('[data-sort]'))return
  const box=$('table'), bounds=box.getBoundingClientRect()
  const first=box.querySelector('th')
- const left=bounds.left+(!smallTable.matches && !first.contains(e.target)?first.offsetWidth:0)
+ const left=bounds.left+(!first.contains(e.target)?first.offsetWidth:0)
  const right=bounds.left+box.clientWidth
  const rect=e.target.getBoundingClientRect()
  if(rect.left<left)box.scrollLeft+=Math.floor(rect.left-left)-3

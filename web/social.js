@@ -72,7 +72,7 @@ const Social=(()=>{
    }
   }
   if(!revision||!window.chrome?.webview||offline){
-   $('page').innerHTML=empty('저장된 경기 또는 훈련 기록이 필요합니다. FM에서 저장한 뒤 연결 상태를 확인해 주세요.')
+   $('page').innerHTML=`<section class="setup"><h1>구단 SNS</h1><p>경기나 훈련 기록이 있는 게임을 저장하면 이곳에 구단 소식이 표시됩니다.</p>${checkSource}</section>`
    return
   }
   if(active||model)paint()
@@ -148,7 +148,7 @@ const Social=(()=>{
  }
  function stamp(e){return `<small>${fmtDate(e.date)}</small>`}
  function like(key){
-  return `<button data-so-like="${esc(key)}" aria-label="좋아요" aria-pressed="${liked.has(key)}">${heart} ${liked.has(key)?'좋아요 취소':'좋아요'}</button>`
+  return `<button data-so-like="${esc(key)}" aria-pressed="${liked.has(key)}">${heart} <span>${liked.has(key)?'좋아요 취소':'좋아요'}</span></button>`
  }
  function discussion(posts,e,key){
   const children=posts.map(()=>[])
@@ -266,6 +266,9 @@ const Social=(()=>{
  }
  function paint(){
   const root=$('page'),offset=root.scrollTop
+  const focus=document.activeElement
+  const keep=root.contains(focus)
+  const openUsage=[...root.querySelectorAll('.so-usage')].some(d=>d.open)
   const timeline=model?.threads||[], first=timeline[0]?.event
   const list=timeline.filter(t=>!event||event===t.event.key).filter(matchesTab)
   const f=fanBy(author)
@@ -290,15 +293,30 @@ const Social=(()=>{
      ${timeline.map(({event:e})=>`<option value="${esc(e.key)}" ${event===e.key?'selected':''}>${fmtDate(e.date)} · ${esc(subject(e))}</option>`).join('')}</select>`:''}</div>
     ${first?`<div class="so-mobile">${profile(first)}${directory}</div>`:''}
     ${f?`<div class="so-bio"><button class="so-back" data-so-back>← 타임라인</button><div class="so-id">${avatar(f)}<div><h2>${esc(f.name)}</h2><small>@${esc(f.handle)} · ${role(f)}</small></div></div><p>${esc(f.voice)}</p></div>`:
-      `<div class="so-tabs">${[['all','전체'],['club','구단'],['fans','팬'],['press','기자'],['rival','라이벌'],['moves','이적']].map(([key,label])=>`<button data-so-tab="${key}" aria-pressed="${tab===key}">${label}</button>`).join('')}</div>
+      `<div class="so-tabs" role="group" aria-label="소식 분류">${[['all','전체'],['club','구단'],['fans','팬'],['press','기자'],['rival','라이벌'],['moves','이적']].map(([key,label])=>`<button data-so-tab="${key}" aria-pressed="${tab===key}">${label}</button>`).join('')}</div>
       <div class="so-topics">${Object.entries(storyLabel).map(([key,name])=>`<button data-so-tab="${key}" aria-pressed="${tab===key}">${name} <b>${timeline.filter(t=>t.event.story?.kind===key).length}</b></button>`).join('')}</div>`}
     <div role="status" class="so-status ${error?'error':''}">${esc(status)}</div>
-    ${body||(!status?empty('해당하는 게시물이 없습니다.'):'')}
+    ${body||(!status?'<div class="empty">해당하는 게시물이 없습니다.<br><button data-so-back class="so-back">전체 소식 보기</button></div>':'')}
     ${list.length>limit?'<button class="so-more" data-so-more>이전 소식 더 보기</button>':''}</section>${rail}</div>`
   loadBadges(root)
+  if(openUsage)root.querySelectorAll('.so-usage').forEach(d=>d.open=true)
   root.scrollTop=offset
+  if(keep){
+   const find=selector=>root.querySelector(selector)
+   const attr=['data-so-like','data-so-replies','data-so-refresh','data-so-more','data-so-author'].find(k=>focus.hasAttribute(k))
+   const control=focus.id?$(focus.id):attr?find(`[${attr}="${CSS.escape(focus.getAttribute(attr))}"]`):null
+   const selected=find('.so-bio [data-so-back],.so-tabs [aria-pressed=true],.so-topics [aria-pressed=true]')
+   const next=control||selected||find('.so-reload')
+   next?.focus({preventScroll:true})
+  }
  }
- function reset(){limit=5;$('page').scrollTop=0;paint();$('page').scrollIntoView({block:'start'})}
+ function reset(){
+  limit=5
+  $('page').scrollTop=0
+  paint()
+  $('page').scrollIntoView({block:'start'})
+  focusControl($('page').querySelector('.so-bio [data-so-back],.so-tabs [aria-pressed=true],.so-topics [aria-pressed=true]'))
+ }
  document.addEventListener('change',e=>{
   if(page!=='social')return
   if(e.target.matches('.so-directory')){
@@ -317,19 +335,20 @@ const Social=(()=>{
   if(d.soTab||d.soAuthor||d.soBack!=null){
    author=d.soAuthor||''
    tab=d.soTab||'all'
-   if(author||!['fans','club','all'].includes(tab))event=''
+   if(author||d.soBack!=null||!['fans','club','all'].includes(tab))event=''
    return reset()
   }
   if(d.soMore!=null)limit+=5
-  else if(d.soLike||d.soReplies){
-   const set=d.soLike?liked:replies,key=d.soLike||d.soReplies
-   if(set.has(key))set.delete(key);else set.add(key)
+  else if(d.soLike){
+   const on=!liked.has(d.soLike)
+   if(on)liked.add(d.soLike);else liked.delete(d.soLike)
+   b.setAttribute('aria-pressed',String(on))
+   b.querySelector('span').textContent=on?'좋아요 취소':'좋아요'
+   return
+  }else if(d.soReplies){
+   if(replies.has(d.soReplies))replies.delete(d.soReplies);else replies.add(d.soReplies)
   }else return
   paint()
-  if(d.soReplies||d.soLike){
-   const name=d.soReplies?'data-so-replies':'data-so-like'
-   focusControl($('page').querySelector('['+name+'="'+CSS.escape(d.soReplies||d.soLike)+'"]'))
-  }
  })
  return {open,receive}
 })()

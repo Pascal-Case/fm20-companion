@@ -30,7 +30,7 @@
 .so-press{background:#123e52;color:#a1e3ff}
 .so-rival{background:#583243;color:#ffd5dc}
 .so-topics{display:flex;gap:15px;align-items:center;padding:11px 19px;border-bottom:1px solid var(--border);font-size:13px;flex-wrap:wrap}
-.so-topics button{color:var(--muted)}
+.so-topics button{color:var(--muted);min-height:28px}
 .so-topics b{font-size:12px;color:var(--accent);margin-left:2px}
 .so-topics button[aria-pressed=true],.so-topics button:hover{color:var(--accent);text-decoration:underline;text-underline-offset:5px}
 .so-directory{width:100%;min-width:0;max-width:100%;background:var(--panel);color:var(--text);border:1px solid var(--edge);border-radius:7px;padding:8px 10px;font-size:13px;margin-top:16px}
@@ -132,7 +132,9 @@
 .so-rail button[aria-pressed=true]{background:var(--selected)}
 .so-rail button small{display:block}
 .so-rail button .so-count{margin-left:auto;color:var(--muted);font-size:13px}
-.so-reload{color:var(--muted)}
+.so-reload{color:var(--muted);width:34px;justify-content:center;border-radius:5px}
+.so-reload:hover:enabled{background:var(--field);color:var(--accent)}
+.so-reload:disabled{cursor:progress}
 .so-status,.so-bio{padding:13px 20px;border-bottom:1px solid var(--border)}
 .so-status:empty{display:none}
 .so-status.error{color:var(--focus);background:var(--warn)}

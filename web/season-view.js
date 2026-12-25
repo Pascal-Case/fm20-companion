@@ -12,6 +12,7 @@ const Season = (() => {
  let sequence=0,goalRequest=0,goalError=''
  let state,files=[],manual='',preview=null,request=0,pending='',error='',listed=false
  let groups=[],reviews=[],targetKey='',returnPoint=null
+ let filtersOpen=false
  function reset(){
   state={start:7,year:'',league:null,venue:'',tactic:'',method:'',mode:'band',group:'',player:'',second:'',role:'DLF',sort:'date',blank:false,totals:false,situation:'',scope:'',basis:''}
  }
@@ -97,13 +98,17 @@ const Season = (() => {
   const stats=S.summarize(list)
   const partial=!!(whole&&goal&&stats.n<goal.count&&(past||cutoff||s.history.skipped>0))
   const pace=whole&&goal?S.pace(stats,goal.goals,goal.count,partial):null
+  const custom=[start!==7,state.venue,state.tactic,state.method].filter(Boolean).length
   const controls=`<div class="sn-filters">
-    ${select('start','시즌 시작',Array.from({length:12},(_,i)=>[i+1,(i+1)+'월']))}
     ${select('year','시즌',[...years.map(y=>[y,S.yearLabel(y,start)]),['all','저장본 전체']])}
     ${select('league','대회',[['','전체 대회'],...leagues.map(c=>[c,competitionLabel(c).full])])}
-    ${select('venue','장소',[['','홈 · 원정'],['0','홈'],['1','원정']])}
-    ${select('tactic','선발 기록',tactics)}
-    ${select('method','진행 방식',methods)}
+    <button data-season="filters" id="sn-filters" aria-expanded="${filtersOpen}" aria-controls="sn-extra">상세 조건${custom?' '+custom:''} ${arrow}</button>
+    <div id="sn-extra">
+     ${select('start','시즌 시작',Array.from({length:12},(_,i)=>[i+1,(i+1)+'월']))}
+     ${select('venue','장소',[['','홈 · 원정'],['0','홈'],['1','원정']])}
+     ${select('tactic','선발 기록',tactics)}
+     ${select('method','진행 방식',methods)}
+    </div>
     <button data-season="clear" id="sn-clear">조건 초기화</button></div>`
   return {stats,list,base:S.filtered(base,{method:state.method}),goal,whole,pace,partial,controls}
  }
@@ -271,7 +276,7 @@ const Season = (() => {
  }
  function compare({list,base,pace,partial}){
   const mode=state.mode
-  const nav=`<section class="sn-compare"><div class="tabs">${Object.entries(tabs).filter(([k])=>k!=='interval'||!offline).map(([k,v])=>
+  const nav=`<section class="sn-compare"><div class="tabs" role="group" aria-label="시즌 비교 기준">${Object.entries(tabs).filter(([k])=>k!=='interval'||!offline).map(([k,v])=>
    `<button id="sn-${k}Tab" data-season="tab" data-mode="${k}" aria-pressed="${mode===k}">${v}</button>`).join('')}</div>`
   if(mode==='interval')return nav+intervals(list)+'</section>'
   const isBand=mode==='band'
@@ -371,7 +376,8 @@ const Season = (() => {
    if(!manual&&Number(state.start)===7)content+=Stands.award(s,state.year)
    content+=ctx.controls
    content+=ctx.list.length?summary(ctx)+compare(ctx)+review(ctx.list):empty('선택한 장소·전술·진행 방식에 맞는 경기가 없습니다.')
-  }else content+=empty(pending==='preview'?'저장본의 경기 기록을 읽고 있습니다.':'조회할 경기 기록이 없습니다. 다른 저장본을 선택해 보세요.')
+  }else if(pending==='preview')content+=empty('저장본의 경기 기록을 읽고 있습니다.')
+  else content+=`<div class="empty">조회할 경기 기록이 없습니다.${bridge()?' 다른 저장본을 선택하거나 연결 상태를 확인하세요.':''}${checkSource}</div>`
   root.innerHTML=`<div class="sn-wrap">${content}</div>`
   if(ctx?.list.length)graph(root.querySelector('.sn-summary-body figure'),ctx)
   if(ctx)RecordsView.season(root.querySelector('.sn-summary'),history.matches,ctx.list,state)
@@ -411,6 +417,10 @@ const Season = (() => {
  function click(b){
   const {season:action,i,mode}=b.dataset
   switch(action){
+   case 'filters':
+    filtersOpen=!filtersOpen
+    b.setAttribute('aria-expanded',String(filtersOpen))
+    return
    case 'expand':return expand(b)
    case 'match':{
     const f=reviews[i].f

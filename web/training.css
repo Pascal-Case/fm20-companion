@@ -10,15 +10,18 @@
 .training button{color:var(--text);font-weight:600}
 .training button:hover:enabled,.training select:hover{border-color:var(--accent);background:var(--hover)}
 .training button[aria-pressed=true],#trAdd{border-color:var(--accent);color:var(--accent);background:var(--win)}
-.tr-meta{padding-bottom:12px;border-bottom:1px solid var(--border)}
-.tr-meta .tr-actions{gap:3px}
-.tr-meta button{border-color:transparent;background:transparent}
+.tr-meta{border-bottom:1px solid var(--border)}
+.tr-meta .tr-actions{gap:18px}
+.tr-meta .tr-actions button{border:0;border-bottom:3px solid transparent;border-radius:0;background:none;color:var(--muted);padding:8px 2px;min-height:42px;font-size:14px}
+.tr-meta .tr-actions button:hover{color:var(--ink)}
+.tr-meta .tr-actions button[aria-pressed=true]{color:var(--accent);border-color:currentColor}
+.tr-meta small{padding-block:6px}
 #trSource{width:clamp(210px,24vw,335px)}
 .tr-top .tr-actions,.tr-meta .tr-actions{min-width:0}
 .tr-weeknav{margin:12px 0 8px}
 .tr-weeknav small{margin-left:auto}
 #trPrev,#trNext{font-size:22px;line-height:1;padding:3px;width:34px;text-align:center}
-.tr-week,.tr-panel{margin:12px 0 16px;background:var(--side);border:1px solid var(--border);border-radius:8px;overflow:hidden;padding:14px 16px}
+.tr-week,.tr-panel{margin:12px 0 16px;background:var(--side);border-block:1px solid var(--border);overflow:hidden;padding:14px 16px}
 .tr-week-title{margin-bottom:12px}
 .tr-week-title h3{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .tr-week-title h3 span{font-size:13px;color:var(--accent)}
@@ -34,7 +37,7 @@
 .tr-day[aria-current=date]{outline:1px solid var(--accent);border-radius:4px}
 .tr-slot{display:flex;align-items:center;justify-content:center;gap:5px;text-align:center;min-height:37px;padding:5px;background:#1c3953;color:#c2e2ff;font-size:13px;border-radius:3px}
 .tr-slot svg{flex:none}
-.tr-slot[data-kind=match]{background:linear-gradient(113deg,var(--accent) 35%,#9ce9d7);color:var(--base);font-weight:750}
+.tr-slot[data-kind=match]{background:var(--accent);color:var(--base);font-weight:750}
 .tr-slot[data-kind=rest]{background:var(--base);color:var(--muted)}
 .tr-slot[data-kind=review]{background:#2a2c4e;color:#d3ceff}
 .tr-count b:first-child{color:var(--accent)}
@@ -50,7 +53,7 @@
 .tr-compare span{margin-right:auto}
 .tr-compare button,.tr-note button{padding:4px 9px;min-height:29px;font-size:12px}
 .training details{margin-top:9px}
-.training summary{width:fit-content}
+.training summary{width:fit-content;min-height:28px;padding-block:4px}
 .training summary:hover{color:var(--accent)}
 .tr-ratios,.tr-code-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,245px),1fr));gap:10px 20px;margin:12px 0}
 .tr-ratios>div{display:flex;align-items:center;gap:9px;color:var(--text)}
@@ -97,7 +100,7 @@
 .compact .tr-week{padding:11px;margin-block:9px}
 .compact .tr-slot{min-height:27px;padding-block:3px;font-size:12px}
 .compact :is(.tr-top,.tr-meta,.tr-week-title){margin-bottom:8px}
-.compact .tr-meta{padding-bottom:8px}
+.compact .tr-meta{row-gap:0}
 @media(max-width:980px){
  .tr-slot:not([data-kind=match]) svg{display:none}
  .tr-weeknav small{margin-left:0}
@@ -115,7 +118,8 @@
  #trSource,#trWeek{flex:1;width:0}
  .tr-actions button,.tr-weeknav button{flex:none}
  .tr-weeknav small{display:none}
- .tr-meta button{padding-inline:7px}
+ .tr-meta .tr-actions{gap:14px}
+ .tr-meta .tr-actions button{font-size:13px}
  .tr-week-title h3{font-size:14px;gap:6px}
  .tr-week-title em{font-size:13px}
  .tr-grid{grid-template-columns:minmax(0,1fr)}

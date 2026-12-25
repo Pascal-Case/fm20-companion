@@ -50,11 +50,10 @@
 .rc-board{display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:14px;margin:10px 0 3px;font-size:16px}
 .rc-board strong{font-size:29px;white-space:nowrap}
 .profile .rc-partners>small{float:none}
-#rc-styles{color:var(--accent);margin-left:6px;padding:3px 6px;border:1px solid var(--edge);border-radius:5px;font-weight:600}
 #rc-style-entry{display:grid;width:100%;padding:12px 18px;gap:3px;background:var(--field);border-bottom:1px solid var(--edge);font-size:13px}
 #rc-style-entry b,.rc-stability b{color:var(--accent)}
 #rc-style-entry span{margin-top:3px;color:var(--text)}
-#rc-style-entry:hover,#rc-styles:hover{background:var(--selected)}
+#rc-style-entry:hover{background:var(--selected)}
 .rc-choose,.rc-stability{display:flex;align-items:center;gap:10px;flex-wrap:wrap;font-size:13px}
 .rc-choose select{padding:6px 10px;background:var(--panel);border:1px solid var(--edge);border-radius:5px;max-width:100%}
 .rc-names{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:14px 0}
