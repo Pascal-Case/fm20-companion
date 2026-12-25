@@ -26,6 +26,10 @@ fn usable(s: &Squad) -> bool {
                 && !r["이름"].trim().is_empty()
         })
 }
+
+pub fn cached_squad(dir: &Path) -> Option<Squad> {
+    cached::<Squad>(dir, "squad.json").filter(usable)
+}
 fn same_roster(old: &Squad, new: &Squad) -> bool {
     let before = old
         .players
@@ -71,9 +75,16 @@ impl Sources {
         self.job.as_ref().is_some_and(|job| job.is_finished())
     }
     pub fn open(dir: &Path) -> Self {
-        let squad = cached::<Squad>(dir, "squad.json").filter(usable);
-        let snapshot = cached::<Snapshot>(dir, "save_squad.json")
+        let squad = cached_squad(dir);
+        let mut snapshot = cached::<Snapshot>(dir, "save_squad.json")
             .filter(|s| squad.as_ref().is_some_and(|r| s.same_baseline(r)));
+        // The previous schema cached the reversed Korean labels. Recompute
+        // from raw values even while a fresh save is pending or unavailable.
+        if let Some(s) = &mut snapshot
+            && let Some(report) = &s.management
+        {
+            report.classify_training(&mut s.players);
+        }
         Self {
             squad,
             snapshot,
@@ -159,25 +170,38 @@ impl Sources {
                 (s.year, s.day_code) >= (prev.year, prev.day_code),
                 "과거 세이브 · 갱신 보류"
             );
-            if src.matches(prev) {
-                s.compared_save_unix_ms = prev.compared_save_unix_ms;
-                for p in &mut s.players {
-                    p.previous_ca = prev
-                        .players
-                        .iter()
-                        .find(|q| p.uid == q.uid && p.birth_year == q.birth_year)
-                        .and_then(|q| q.previous_ca);
-                }
-            } else if prev.file_modified_unix_ms != s.file_modified_unix_ms {
-                s.compared_save_unix_ms = Some(prev.file_modified_unix_ms);
+            let same_file = src.matches(prev);
+            if same_file || prev.file_modified_unix_ms != s.file_modified_unix_ms {
+                s.compared_save_unix_ms = if same_file {
+                    prev.compared_save_unix_ms
+                } else {
+                    Some(prev.file_modified_unix_ms)
+                };
+                let same_club_file =
+                    s.source == prev.source && s.club_id.is_some() && s.club_id == prev.club_id;
                 for player in &mut s.players {
-                    player.previous_ca = prev
+                    let Some(old) = prev
                         .players
                         .iter()
                         .find(|p| p.uid == player.uid && p.birth_year == player.birth_year)
-                        .map(|p| p.ca);
+                    else {
+                        continue;
+                    };
+                    player.previous_ca = if same_file {
+                        old.previous_ca
+                    } else {
+                        Some(old.ca)
+                    };
+                    if same_club_file
+                        && let (Some(current), Some(prior)) =
+                            (&mut player.management, &old.management)
+                    {
+                        current.compare_training(prior, same_file);
+                    }
                 }
-                save(dir, "previous_save_squad.json", prev)?;
+                if !same_file {
+                    save(dir, "previous_save_squad.json", prev)?;
+                }
             }
         }
         save(dir, "save_squad.json", &s)?;

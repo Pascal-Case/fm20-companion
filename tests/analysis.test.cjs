@@ -392,3 +392,86 @@ test('Rematch keeps usable records when formation evidence or starters are incom
   b.lineup.push({...b.lineup[3]})
   assert.equal(compare().lineup.players.find(p=>p.uid===4).after,undefined)
 })
+
+const T = require('../web/training.js')
+test('Calendar names separate dated sessions, preset inferences and unseen codes',()=>{
+  const codes=[0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,16,100,101,102,103,104,105,200,201,202,203,204,205,206,207,208,209,210,211,212,213,214,215,220,221,222,300,302,305,401]
+  assert.deepEqual(codes.filter(n=>T.name(n).startsWith('코드')),[])
+  assert.deepEqual(codes.filter(n=>T.name(n).endsWith('*')),[7,8,9,210,213,305,401])
+  assert.deepEqual([102,203,221,104,401].map(n=>T.name(n)),['수비 형태','압박 수비','앞으로 나아가서 수비','실전 연습','팀 결속력*'])
+  assert.equal(T.name(7,{7:'확인함'}),'확인함')
+  assert.equal(T.name(13,{13:'확인함'}),'경기')
+  assert.equal(T.name(777),'코드 777')
+})
+
+test('Training report reads split Windows OCR lines and separates tentative roster links',()=>{
+  const roster=['Alan Jackson','Peter Ward','Patrick Wilkins','가나다'].map((name,i)=>({uid:i+1,name}))
+  const lines=[
+    {x:20,y:140,text:'Other player'},
+    {x:500,y:92,text:'몇몇 선수가 후련 수준에 대해서 불만을 표시했습니다'},
+    {x:1370,y:138,text:'후련 수준이 낮아서 불만이다'},
+    {x:501,y:140,text:'A_lan_Jackgon, Peter_Ward, Pat_ri_ck Wi_lki,s, 가나다 모두 현재 후련에 불만족스럽다고 합니다. 대부분 현재 받고 있는'}
+  ]
+  const report=T.readMail(lines,roster)
+  assert.equal(report.reason,'다수의 사유 · 훈련 수준이 낮음')
+  assert.deepEqual(report.members.map(m=>[m.uid,m.exact]),[[1,false],[2,true],[3,false],[4,true]])
+  assert.equal(report.unmatched,0)
+  assert.equal(T.readMail(lines.slice(2),roster),null)
+  assert.equal(T.readMail(lines.slice(0,3),roster),null)
+  assert.equal(T.readMail([{x:0,y:0,text:'훈련에 대해 보고 · 훈련 수준이 낮아서 불만이다'}],roster),null)
+  lines[2].text='훈련 수준이 낮아서 불만이 아니다'
+  assert.equal(T.readMail(lines,roster).reason,'사유 미확인')
+  const ambiguous=T.readMail(lines,roster.concat([{uid:7,name:'Peter Ward'},{uid:8,name:'Alan Jackjon'}]))
+  assert.equal(ambiguous.unmatched,2)
+  assert.deepEqual(ambiguous.members.map(m=>m.uid),[3,4])
+})
+
+function trainingWeek(start,name='Two'){
+  return {start,name,sessions:Array.from({length:7},()=>[11,11,11])}
+}
+test('Training separates game, travel, recovery and unknown slots across a year boundary',()=>{
+  const a=trainingWeek('2024-12-30'),b=trainingWeek('2025-01-06')
+  a.sessions[2]=[11,14,11]
+  a.sessions[3]=[12,10,11]
+  a.sessions[4]=[209,55000,105]
+  a.sessions[6]=[11,13,11]
+  assert.equal(T.current([a,b],'2025-01-05'),0)
+  assert.equal(T.current([a,b],'2025-01-06'),1)
+  assert.equal(T.current([a,b],'2025-01-13'),-1)
+  assert.deepEqual(T.inspect([a,b],0).totals,{work:1,match:2,review:1,travel:1,unknown:1,recovery:1,rest:14})
+  assert.match(T.inspect([a],0).checks.join(),/확인 불가/)
+  b.sessions[0]=[12,11,11]
+  for(const i of [0,1])assert.match(T.inspect([a,b],i).checks.join(),/01.06.*회복 없음.*이동일/)
+  b.sessions[0][1]=10
+  for(const i of [0,1])assert.deepEqual(T.inspect([a,b],i).checks,[])
+})
+
+test('Training compares days relative to games, counts duplicate sessions and scopes exceptions',()=>{
+  const a=trainingWeek('2025-01-06'),b=trainingWeek('2025-01-13')
+  a.sessions[1]=[202,103,105]
+  a.sessions[2]=[11,14,11]
+  a.sessions[3]=[10,11,11]
+  b.sessions[3]=[103,202,105]
+  b.sessions[4]=[11,13,11]
+  b.sessions[5]=[10,11,11]
+  assert.deepEqual(T.compare(b,a,{}),[])
+  b.sessions[3]=[12,103,202]
+  assert.match(T.compare(b,a,{}).join(),/다이렉트 공격 시간 변경/)
+  b.sessions[3]=[103,202,105]
+  a.sessions[1][2]=202
+  b.sessions[3][2]=12
+  const prefs={references:{Two:a},exceptions:{},labels:{}}
+  let diff=T.inspect([b],0,prefs)
+  assert.match(diff.diffs.join(),/다이렉트 공격 누락.*이동일/)
+  prefs.exceptions[b.start]=diff.fingerprint
+  assert.equal(T.inspect([b],0,prefs).accepted,true)
+  b.sessions[0][0]=202
+  diff=T.inspect([b],0,prefs)
+  assert.equal(diff.accepted,false)
+  assert.match(diff.diffs.join(),/01.16 다이렉트 공격 → 01.13/)
+  b.sessions[0][0]=555
+  assert.match(T.inspect([b],0,prefs).diffs.join(),/대조 보류/)
+  prefs.labels[555]='직접 지정'
+  assert.match(T.inspect([b],0,prefs).diffs.join(),/직접 지정 추가/)
+  assert.equal(T.inspect([b],0,prefs).totals.work,3)
+})

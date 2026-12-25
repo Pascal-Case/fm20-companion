@@ -15,6 +15,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[path = "savecopy.rs"]
+mod savecopy;
+#[path = "youth.rs"]
+pub mod youth;
+
 #[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct Player {
     #[serde(skip)]
@@ -102,22 +107,23 @@ impl Source {
         })
     }
     pub fn latest(dir: &Path) -> Option<Self> {
-        fs::read_dir(dir.join("games"))
+        Self::available(dir)
             .ok()?
+            .into_iter()
+            .filter(|s| !s.name().to_lowercase().contains("overwrite backup"))
+            .max_by_key(|s| s.modified)
+    }
+    pub fn available(dir: &Path) -> Result<Vec<Self>> {
+        Ok(fs::read_dir(dir.join("games"))?
             .flatten()
             .filter(|e| {
                 e.path()
                     .extension()
                     .is_some_and(|x| x.eq_ignore_ascii_case("fm"))
-                    && !e
-                        .file_name()
-                        .to_string_lossy()
-                        .to_lowercase()
-                        .contains("overwrite backup")
                     && e.file_type().is_ok_and(|t| t.is_file())
             })
             .filter_map(|e| Self::read(&e.path()).ok())
-            .max_by_key(|s| s.modified)
+            .collect())
     }
     pub fn name(&self) -> String {
         self.path
@@ -172,8 +178,8 @@ struct Archive {
     entries: HashMap<String, Entry>,
 }
 impl Archive {
-    fn open(file: File) -> Result<Self> {
-        let mut file = file;
+    fn directory(file: &mut File) -> Result<([u8; 26], Vec<u8>)> {
+        file.rewind()?;
         let len = file.metadata()?.len();
         let mut head = [0; 26];
         file.read_exact(&mut head)?;
@@ -190,7 +196,12 @@ impl Archive {
         let mut marker = [0; 9];
         file.read_exact(&mut marker)?;
         ensure!(marker == head[..9], "목차 표식 불일치");
-        let buf = inflate(&mut file, 32 * 1024 * 1024)?;
+        Ok((head, inflate(file, 32 * 1024 * 1024)?))
+    }
+    fn open(mut file: File) -> Result<Self> {
+        let (head, buf) = Self::directory(&mut file)?;
+        let offset = u64::from_le_bytes(head[9..17].try_into()?);
+        let len = file.metadata()?.len();
         let mut s = &buf[..];
         string(&mut s)?;
         let count = word(&mut s)?;
@@ -526,10 +537,18 @@ fn parse_identity<'a>(
         let Some(&z) = d.last.get(num(record, p) as usize) else {
             continue;
         };
-        if a.is_empty()
-            || z.is_empty()
-            || memmem::find(&record[p.saturating_sub(256)..p - 4], &next).is_none()
-        {
+        if a.is_empty() || z.is_empty() {
+            continue;
+        }
+        // A new contract can put the ordinal beyond the usual 256 bytes.
+        // Only accept that layout with a structured contract reference and
+        // a complete, unique training relationship at this identity.
+        let nearby = memmem::find(&record[p.saturating_sub(256)..p - 4], &next).is_some();
+        if !nearby && crate::training::satisfaction(&record[p..]).is_none() {
+            continue;
+        }
+        let teams = links(record, p);
+        if !nearby && teams.is_empty() {
             continue;
         }
         let mut who = None;
@@ -575,7 +594,7 @@ fn parse_identity<'a>(
             surname: p,
             full: format!("{a} {z}"),
             alias: common.map(str::to_owned),
-            links: links(record, p),
+            links: teams,
         };
         if let Some(name) = who {
             out.push(entry.player(Some(name)))
@@ -619,15 +638,16 @@ fn summary_day(summary: &[u8], info_year: u16, info_day: u16) -> Option<(u16, u1
     (same_year || rollover).then_some((year, day))
 }
 
-pub fn read(
-    src: &Source,
-    base: &Squad,
-    window: Option<crate::fixtures::Window>,
-) -> Result<Snapshot> {
+fn open_source(src: &Source) -> Result<Archive> {
     use std::os::windows::fs::OpenOptionsExt;
     // Keep FM free to write, replace or delete its own save while we are reading it.
     let file = File::options().read(true).share_mode(7).open(&src.path)?;
-    let mut archive = Archive::open(file)?;
+    Archive::open(file)
+}
+
+const MAX_GAME_DB: usize = 384 * 1024 * 1024;
+
+fn database(archive: &mut Archive) -> Result<(Vec<u8>, u16, u16, bool)> {
     let info = archive.get("game_info", 8192)?;
     let summary = archive.get("save_game_summary", 8 * 1024 * 1024)?;
     ensure!(
@@ -644,11 +664,21 @@ pub fn read(
     );
     let summary_date = summary_day(&summary, year, day_code);
     let (year, day_code) = summary_date.unwrap_or((year, day_code));
-    let data = archive.get("game_db", 384 * 1024 * 1024)?;
+    let data = archive.get("game_db", MAX_GAME_DB)?;
     ensure!(
         data.get(6..9) == Some(&[0xd5, 10, 0]),
         "지원하지 않는 FM 데이터 형식"
     );
+    Ok((data, year, day_code, summary_date.is_some()))
+}
+
+pub fn read(
+    src: &Source,
+    base: &Squad,
+    window: Option<crate::fixtures::Window>,
+) -> Result<Snapshot> {
+    let mut archive = open_source(src)?;
+    let (data, year, day_code, has_summary_date) = database(&mut archive)?;
     let (mut players, club_id) = parse_players(&data, year, base)?;
     drop(data);
     let tactical_settings = club_id.and_then(|team| {
@@ -666,7 +696,7 @@ pub fn read(
             archive.get(key, 32 * 1024 * 1024).ok()
         });
     management.as_of_source = Some(
-        if summary_date.is_some() {
+        if has_summary_date {
             "save_game_summary"
         } else {
             "game_info"
@@ -716,6 +746,45 @@ pub fn read(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn distant_ordinal_requires_both_contract_and_training_record() {
+        let mut b = [0u8; 450];
+        b[..4].copy_from_slice(&400u32.to_le_bytes());
+        b[46..50].copy_from_slice(&[1, 0, 108, 7]);
+        b[50..54].copy_from_slice(&401u32.to_le_bytes());
+        b[54..58].copy_from_slice(&71u32.to_le_bytes());
+        b[62] = 1;
+        let p = 325;
+        b[p + 14..p + 16].copy_from_slice(&2002u16.to_le_bytes());
+        b[p + 16] = 255;
+        b[p + 19] = 1;
+        b[p + 37] = 1;
+        let d = Dictionary {
+            first: vec!["First"],
+            last: vec!["Last"],
+            alias: vec![],
+            start: 0,
+        };
+        let found = |bytes: &[u8]| {
+            let mut pending = Vec::new();
+            parse_identity(
+                bytes,
+                2025,
+                &d,
+                &HashMap::new(),
+                &mut Vec::new(),
+                &mut pending,
+            );
+            pending.len()
+        };
+        assert_eq!(found(&b), 0);
+        b[p + 38] = 1;
+        b[p + 39..p + 51].copy_from_slice(&[255, 255, 255, 255, 0, 0, 0, 71, 25, 0, 3, 255]);
+        assert_eq!(found(&b), 1);
+        b[46] = 0;
+        assert_eq!(found(&b), 0);
+    }
+
     #[test]
     fn new_signing_uses_display_name_and_keeps_original_identity() {
         let mut b = [0u8; 350];

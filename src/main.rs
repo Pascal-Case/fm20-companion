@@ -1,4 +1,5 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
+mod analysis;
 mod board;
 mod capture;
 mod dashboard;
@@ -20,6 +21,7 @@ mod sources;
 mod squad;
 mod tactics;
 mod training;
+mod training_view;
 mod ui;
 
 fn millis(t: SystemTime) -> u64 {
@@ -354,6 +356,12 @@ fn collect(dir: &Path, tx: mpsc::Sender<Update>, once: bool, stop: &AtomicBool) 
 }
 
 fn run() -> Result<()> {
+    if std::env::args()
+        .nth(1)
+        .is_some_and(|a| a.starts_with("--youth-"))
+    {
+        return savegame::youth::command(&std::env::args().skip(1).collect::<Vec<_>>());
+    }
     if std::env::args_os().nth(1).is_some_and(|a| a == "--version") {
         println!("{}", env!("CARGO_PKG_VERSION"));
         return Ok(());
@@ -368,28 +376,12 @@ fn run() -> Result<()> {
             .join("FM20Companion"),
         );
     fs::create_dir_all(&dir)?;
-    if std::env::args().any(|a| a == "--analyze-save") {
-        // No capture, UI, or writes to the running collector's cache.
-        let folder = documents()?;
-        let src =
-            savegame::Source::latest(&folder).ok_or_else(|| anyhow::anyhow!("로컬 세이브 없음"))?;
-        let mut last_error = anyhow::anyhow!("기준 선수단 HTML 없음");
-        for (_, path) in squad::exports(&folder) {
-            let Ok(base) = squad::load(&path) else {
-                continue;
-            };
-            let window = fixtures::Window::load(&dir, &src.name())?;
-            match savegame::read(&src, &base, window) {
-                Ok(snapshot) => {
-                    anyhow::ensure!(snapshot.club_id.is_some(), "구단 식별 불가");
-                    save(&dir, "save_analysis.json", &snapshot)?;
-                    println!("{}", dir.join("save_analysis.json").display());
-                    return Ok(());
-                }
-                Err(error) => last_error = error,
-            }
-        }
-        return Err(last_error);
+    let args: Vec<_> = std::env::args().skip(1).collect();
+    if args
+        .iter()
+        .any(|a| a == "--analyze-save" || a == "--output")
+    {
+        return analysis::command(&dir, &documents()?, &args);
     }
     if std::env::args().any(|a| a == "--export") {
         return dashboard::export(&dir);
@@ -438,10 +430,11 @@ fn run() -> Result<()> {
 fn main() {
     if let Err(err) = run() {
         if std::env::args().any(|s| {
-            matches!(
-                s.as_str(),
-                "--once" | "--status" | "--export" | "--analyze-save"
-            )
+            s.starts_with("--youth-")
+                || matches!(
+                    s.as_str(),
+                    "--once" | "--status" | "--export" | "--analyze-save" | "--output"
+                )
         }) {
             eprintln!("{err:#}");
         } else {

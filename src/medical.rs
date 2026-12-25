@@ -121,6 +121,10 @@ fn remaining(earliest: &str, latest: &str, today: &str) -> Option<[u32; 2]> {
 }
 
 impl Record {
+    pub fn is_recovering(&self) -> bool {
+        self.recovery_hint.is_some()
+    }
+
     pub fn read(b: &[u8]) -> Self {
         // Search only the suffix before this player's name block. Reject ambiguous matches.
         let mut offsets = (b.len().saturating_sub(2200).max(140)..b.len().saturating_sub(68))
