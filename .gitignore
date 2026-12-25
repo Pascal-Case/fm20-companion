@@ -16,6 +16,7 @@
 !/web/
 /web/*
 !/web/index.html
+!/web/stadium.jpg
 !/web/style.css
 !/web/app.js
 !/web/analysis.js

@@ -107,23 +107,70 @@ const Season = (() => {
     <button data-season="clear" id="sn-clear">조건 초기화</button></div>`
   return {stats,list,base:S.filtered(base,{method:state.method}),goal,whole,pace,partial,controls}
  }
- function graph(list,pace,goal){
+ function graph(figure,{list,pace,partial,goal}){
+  const fixtures=[...list].sort((a,b)=>a.date.localeCompare(b.date))
   let total=0
-  const series=[0,...[...list].sort((a,b)=>a.date.localeCompare(b.date)).map(f=>total+=team(f).score)]
+  const series=[0,...fixtures.map(f=>total+=team(f).score)]
+  if(partial)pace=null
   const count=pace?goal.count:list.length
   const max=Math.max(total,pace?goal.goals:0,1)
-  const x=i=>Math.round(440*i/count)+4
+  const x=i=>440*i/count+5
   const y=v=>Math.round(88-80*v/max)
   const points=series.map((v,i)=>`${x(i)},${y(v)}`).join(' ')
-  return `<figure><figcaption>누적 득점 <b>${total}골</b>${pace?`<span>목표 ${goal.goals}골</span>`:''}</figcaption>
+  figure.innerHTML=`<figcaption>누적 득점 <b>${total}골</b>${pace?`<span>목표 ${goal.goals}골</span>`:''}</figcaption>
    <svg viewBox="0 0 450 95" role="img" aria-label="${list.length}경기 누적 ${total}골${pace?', 목표 '+goal.goals+'골':''}">
-   <path d="M4 8H444 M4 48H444 M4 88H444" fill="none" stroke="var(--border)"/>
-   ${pace?`<path d="M4 88L444 ${y(goal.goals)}" stroke="var(--previous)" stroke-width="2" stroke-dasharray="6 4"/>`:''}
+   <defs><linearGradient id="sn-area" x2="0" y2="1">
+    <stop stop-color="var(--accent)" stop-opacity=".4"/>
+    <stop offset="1" stop-color="var(--accent)" stop-opacity=".03"/>
+   </linearGradient></defs>
+   <path d="M5 8H445 M5 48H445 M5 88H445" fill="none" stroke="var(--border)"/>
+   <polygon points="${points} ${x(list.length)},88" fill="url(#sn-area)"/>
+   ${pace?`<path d="M5 88L445 ${y(goal.goals)}" stroke="var(--previous)" stroke-width="2" stroke-dasharray="6 4"/>`:''}
    <polyline points="${points}" stroke="var(--accent)" stroke-width="2.8" fill="none" stroke-linejoin="round"/>
-   <circle cx="${x(list.length)}" cy="${y(total)}" r="4" fill="var(--accent)"/></svg>
-   <div><small>0</small><small>${count}경기</small></div></figure>`
+   <g><path d="M0 8V88" stroke="var(--accent)" stroke-dasharray="3 3"/>
+    <circle r="4" fill="var(--ink)" stroke="var(--accent)" stroke-width="2"/></g></svg>
+   <div><small>0</small><small>${count}경기</small></div>
+   <div class="sn-point"><span></span><b></b></div>`
+  const svg=figure.querySelector('svg'),cursor=svg.querySelector('g')
+  const caption=figure.querySelector('.sn-point')
+  const last=list.length
+  let index
+  function selectPoint(value){
+   const i=Math.max(1,Math.min(last,value))
+   if(i===index)return
+   index=i
+   const f=fixtures[i-1],[home,away]=f.sides
+   cursor.setAttribute('transform',`translate(${x(i)} 0)`)
+   cursor.querySelector('circle').setAttribute('cy',y(series[i]))
+   const match=`${f.date.replaceAll('-','.')} · ${home.name} ${home.score} – ${away.score} ${away.name}`
+   const running=`${i}경기 · ${series[i]}골`
+   caption.firstElementChild.textContent=match
+   caption.firstElementChild.title=match
+   caption.lastElementChild.textContent=running
+   if(last>1){
+    svg.setAttribute('aria-valuenow',i)
+    svg.setAttribute('aria-valuetext',match+', '+running)
+   }
+  }
+  selectPoint(last)
+  if(last===1)return
+  svg.id='sn-plot'
+  svg.setAttribute('role','slider')
+  svg.setAttribute('tabindex','0')
+  svg.setAttribute('aria-valuemin',1)
+  svg.setAttribute('aria-valuemax',last)
+  // Convert the pointer to chart coordinates, including any SVG letterboxing.
+  svg.onpointermove=svg.onpointerdown=e=>{
+   const px=new DOMPoint(e.clientX,e.clientY).matrixTransform(svg.getScreenCTM().inverse()).x
+   selectPoint(Math.round((px-5)*count/440))
+  }
+  svg.onpointerleave=e=>{if(e.pointerType==='mouse'&&!svg.matches(':focus-visible'))selectPoint(last)}
+  svg.onkeydown=e=>{
+   const next={ArrowLeft:index-1,ArrowDown:index-1,ArrowRight:index+1,ArrowUp:index+1,Home:1,End:last}[e.key]
+   if(Number.isInteger(next)){e.preventDefault();selectPoint(next)}
+  }
  }
- function summary({stats:s,list,pace:p,goal,whole,partial}){
+ function summary({stats:s,pace:p,goal,whole,partial}){
   const field=(name,key,value,max)=>`<label>${name}<input id="sn-${key}" type="number" min="1" max="${max}" required value="${value}"></label>`
   const target=whole?`<div class="sn-goal">${field('목표 득점','goals',goal?.goals??'',9999)}
     ${field('예정 경기','count',goal?.count??'',999)}
@@ -131,7 +178,7 @@ const Season = (() => {
   const warning=partial?'지난 기록이 일부 빠졌을 수 있어 예상 득점과 잔여 페이스를 보류했습니다. 시즌 종료 시점의 저장본을 선택해 보세요.':
    whole&&goal&&!p?'경기 수가 설정을 초과했습니다. 예정 경기 수를 확인하세요.':''
   const lines=[
-   ['전적',`${s.win}승 ${s.draw}무 ${s.loss}패`],['승률',percent(s.winRate)],
+   ['전적',`<span class="gain">${s.win}승</span> ${s.draw}무 <span class="loss">${s.loss}패</span>`],['승률',percent(s.winRate)],
    ['득점 · 실점',`${s.goals} · ${s.against}`],['경기당 득실',`${dec(s.gf)} · ${dec(s.ga)}`],
    ['슈팅 · 유효',`${full(s.shots)} · ${full(s.target)}`],['결정적 기회',full(s.chances)],
    ['득점 전환율',percent(s.conversion)],['유효 슈팅률',percent(s.accuracy)]
@@ -142,7 +189,7 @@ const Season = (() => {
    ${p.left?`<span>최종 예상 <b>${p.expected.toFixed(1)}골</b></span><span>남은 ${p.left}경기당 필요 <b>${dec(p.required)}골</b></span>`:''}</div>`:''
   return `<section class="sn-summary"><div class="sn-heading"><h2>${esc(state.league||'전체 대회')} <small>${s.n}경기${state.method?' · '+S.playLabels[state.method]:''}</small></h2>${target||'<small>한 시즌과 한 대회의 전체 경기를 선택하면 시즌 목표를 설정할 수 있습니다.</small>'}</div>
    ${warning?`<p class="sn-warn">${warning}</p>`:''}
-   <div class="sn-summary-body">${graph(list,partial?null:p,goal)}<dl>${lines.map(([k,v])=>`<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl></div>
+   <div class="sn-summary-body"><figure></figure><dl>${lines.map(([k,v])=>`<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl></div>
    ${race}</section>`
  }
  function players(base){
@@ -326,6 +373,7 @@ const Season = (() => {
    content+=ctx.list.length?summary(ctx)+compare(ctx)+review(ctx.list):empty('선택한 장소·전술·진행 방식에 맞는 경기가 없습니다.')
   }else content+=empty(pending==='preview'?'저장본의 경기 기록을 읽고 있습니다.':'조회할 경기 기록이 없습니다. 다른 저장본을 선택해 보세요.')
   root.innerHTML=`<div class="sn-wrap">${content}</div>`
+  if(ctx?.list.length)graph(root.querySelector('.sn-summary-body figure'),ctx)
   if(ctx)RecordsView.season(root.querySelector('.sn-summary'),history.matches,ctx.list,state)
   const buttons=[...root.querySelectorAll('[data-key]')]
   for(const b of buttons)if(pos.open.includes(b.dataset.key))expand($('sn-expand'+b.dataset.i))

@@ -2,6 +2,7 @@
 //! shell commands or WebView host objects are exposed.
 use crate::{Update, fonts, savegame::youth, sources::Sources, training_view};
 use anyhow::{Result, ensure};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use std::{
     path::Path,
     sync::mpsc::{self, Receiver},
@@ -42,6 +43,10 @@ fn document() -> String {
         .replace("/*REMATCH*/", include_str!("../web/rematch.js"))
         .replace("/*APP*/", include_str!("../web/app.js"))
         .replace("/*VERSION*/", env!("CARGO_PKG_VERSION"))
+        .replace(
+            "/*STADIUM*/",
+            &STANDARD.encode(include_bytes!("../web/stadium.jpg")),
+        )
 }
 
 // Export never copies raw OCR lines, internal candidates or personal file paths.
@@ -558,6 +563,8 @@ mod tests {
         assert!(html.contains(include_str!("../web/season.js")));
         assert!(html.contains(include_str!("../web/season-view.js")));
         assert!(html.contains(include_str!("../web/season.css")));
+        assert!(html.contains("data:image/jpeg;base64,/9j/"));
+        assert!(!html.contains("/*STADIUM*/"));
         assert!(html.contains(include_str!("../web/fonts.js")));
         assert!(html.contains(include_str!("../web/training.js")));
         assert!(html.contains(include_str!("../web/training.css")));

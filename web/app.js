@@ -4,6 +4,11 @@ const esc = value => String(value??'—').replace(/[&<>"']/g,c=>({'&':'&amp;','<
 const ts = t => t ? new Date(t).toLocaleString('sv-SE').slice(0,19) : '—'
 const ratio = (a,b) => a==null || !b ? null : Number((100*a/b).toFixed(1))
 const pct = x => x==null ? '—' : x+'%'
+// The printed measurement is also the accessible label. Unknown values have no track.
+function level(value,max,tone,label=num(value)){
+ if(!Number.isFinite(value)||value<0||value>max)return esc(label)
+ return `<span class="level ${tone}" style="--filled:${100*value/max}%">${esc(label)}</span>`
+}
 const num = x => x??'—'
 const signed = x => x==null?'—':x>0?'+'+x:String(x)
 const delta = x => `<strong class="${x>0?'gain':x<0?'loss':'neutral'}">${signed(x)}</strong>`
@@ -27,8 +32,6 @@ const iconShirt = side => `<svg class="kit c${side}" role="presentation" viewBox
  <path fill="white" fill-opacity=".13" d="M22 13 32 19V57H22ZM39 19l11-6v44H39Z"/>
  <path fill="white" d="M41 24h6v4l-3 3-3-3Z"/>
 </svg>`
-
-const pitch='<div class="pitch"><svg preserveAspectRatio="xMidYMid slice" viewBox="0 0 920 300" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M460 -5v310M-1 22H132v256H0M921 22H788v256h133M0 72h54v156H0M920 72h-54v156h54M132 98a65 65 0 0 1 0 104M788 98a65 65 0 0 0 0 104"/><circle cx="460" cy="150" r="88"/><circle cx="460" cy="150" r="3" fill="currentColor"/></svg></div>'
 
 const A=MatchAnalysis
 const {team,opponent}=A
@@ -386,7 +389,6 @@ function matchDetail(){
   return `<div>${[...go].map(([p,t])=>`<span>${ball}${esc(p)} <b>${t.join(', ')}</b></span>`).join('')}</div>`
  })
  $('detail').innerHTML=`<div class="board">
- ${pitch}
  <div class="board-head"><button id="openMatchday" aria-haspopup="dialog" aria-controls="matchday" title="신문 1면 · 선수 카드 · 시즌 노선도 · 10초 뉴스">
  <svg aria-hidden="true" viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 17a2 2 0 0 1-2-2V6h3m-1 11h12a2 2 0 0 0 2-2V3H6v12a2 2 0 0 1-2 2Z"/><path d="M8.5 7h7m-7 3h7m-7 3h4"/></svg>매치데이</button><div class="fixture" data-tone="${competitionLabel(f.competition).tone}">${badge('competitions',f.competition_uid)}${esc(f.competition)}<span>${fmtDate(f.date)}</span></div>
  ${frames.length?GoalReplay.trigger:''}</div>
@@ -676,7 +678,8 @@ function playerTable(){
  const cols=smallTable.matches?[columns[0],['appearances','출전'],...columns.slice(8),...columns.slice(2,5),columns[1],...columns.slice(5,8)]:columns
  const cell=(p,k)=>{
   if(k==='name')return `<button data-select="${p.key}" aria-haspopup="dialog" title="선수 카드 보기">${face(p)}${esc(p.name)}</button>`
-  if(k==='ca')return `<b>${num(p.ca)}</b>`
+  if(k==='ca'||k==='pa')return `<b class="rating">${level(p[k],200,k)}</b>`
+  if((k==='goals'||k==='assists')&&p[k]>0)return `<b class="${k}">${p[k]}</b>`
   if(k==='change')return delta(p.change)
   if(k==='named')return p.named||'—'
   return esc(p[k])
@@ -739,13 +742,15 @@ function infoPlayer(){
  const label=p.html?[membership,p.position,p.html['국적'],p.html['나이']&&`${p.html['나이']}세`].filter(Boolean).map(esc).join(' · '):p.linked?linked:'경기 기록 · 현재 명단에 없음'
  const stats=a?.played?`${line('골 / 도움',`${a.goals} / ${a.assists}`)}${line('슈팅 / 유효',`${a.shots} / ${a.on_target}`)}
  ${line('패스 성공/시도',`${a.completed} / ${a.passes} · ${pct(ratio(a.completed,a.passes))}`)}`:''
- const ability=(p.html||p.linked)?`<div class="ability"><span>현재 기량 <b>${num(p.ca)}</b></span><span>잠재 기량 <b>${num(p.pa)}</b></span></div>
+ const ability=(p.html||p.linked)?`<div class="ability">
+ <span>현재 기량 <b>${level(p.ca,200,'ca')}</b></span>
+ <span>잠재 기량 <b>${level(p.pa,200,'pa')}</b></span></div>
  <p class="asof">저장 기준 · ${ts(save?.file_modified_unix_ms)}</p>`:''
  const back=f?`<button id="backMatch">${arrow}선택 경기로 돌아가기</button>`:''
  const selected=f?`<section class="appearance">
  <h3>${esc(opponent(f).name)} <small>${fmtDate(f.date)} · ${versus(f)}</small></h3>
  ${line('출전',position(a))}${a?.played?line('위치 · 교체',roles(a)):''}${stats}${a?line('당시 체/경',pct(a.condition)):''}</section>`:''
- $('player').innerHTML=`<div class="bio"><div class="bio-heading">${face(p,true)}<div><h2><button id="profileName" aria-haspopup="dialog" aria-controls="matchday">${esc(p.name)} <span>카드 보기</span></button></h2><p>${label}</p></div></div>
+ $('player').innerHTML=`<div class="bio"><div class="bio-heading">${face(p,true)}${iconShirt(0)}<div><h2><button id="profileName" aria-haspopup="dialog" aria-controls="matchday">${esc(p.name)} <span>카드 보기</span></button></h2><p>${label}</p></div></div>
  ${rosterContext?'':ability}</div>
  <div class="profile">${rosterContext?back:'<button id="backList">'+arrow+'선수 목록으로 돌아가기</button>'}
  ${selected}${rosterContext?ability:back}
@@ -828,7 +833,7 @@ function live(){
  <p id="liveHint" class="hint"></p>
  <div id="observed" hidden>
  <h2><span id="boardHeading">최근 전광판</span> <small id="lastSeen"></small></h2>
- <div class="board">${pitch}<div class="scores"><div class="club">${iconShirt(0)}<div><h3 id="home"></h3><small id="homeShape"></small></div></div>
+ <div class="board"><div class="scores"><div class="club">${iconShirt(0)}<div><h3 id="home"></h3><small id="homeShape"></small></div></div>
  <div class="final"><div id="liveScore"></div><small id="clock"></small></div>
  <div class="club">${iconShirt(1)}<div><h3 id="away"></h3><small id="awayShape"></small></div></div></div></div>
  <div class="measures">${liveStats.map(([key,label])=>`<div id="${key}">${compare(label,null,null)}<small></small></div>`).join('')}</div>

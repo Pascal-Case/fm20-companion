@@ -16,6 +16,16 @@ const Training=(()=>{
  const inferred=new Set([7,8,9,210,213,305,401])
  const special={10:'recovery',11:'rest',12:'travel',13:'match',14:'match',105:'review'}
  const kind=(n,custom)=>special[n]||(labels[n]||custom[n]?'work':'unknown')
+ const symbols={
+  recovery:'M2 11h4l3-7 3 13 3-8 2 2h3',
+  travel:'M2 10l17-7-7 17-2-8z',
+  review:'M5 5H3v14h15V5h-2M7 3h7v4H7zM7 13l2 2 5-5'
+ }
+ function slotIcon(type){
+  if(type==='match')return ball
+  if(!symbols[type])return ''
+  return `<svg aria-hidden="true" width="16" height="16" viewBox="0 0 22 22" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" fill="none"><path d="${symbols[type]}"/></svg>`
+ }
  const estimated=(n,custom)=>inferred.has(n)&&!custom[n]
  function name(n,custom={}){
   if(!special[n]&&custom[n])return custom[n]
@@ -296,7 +306,10 @@ const Training=(()=>{
   const days=w.sessions.map((day,j)=>{
    const date=shift(w.start,j)
    return `<div class="tr-day" ${date===today?'aria-current="date"':''}><div class="tr-day-head">${weekday(date)} <span>${md(date)}</span>${date===today?'<b>오늘</b>':''}</div>
-    ${day.map((n,k)=>`<div class="tr-slot" data-kind="${kind(n,custom)}" title="${date} · ${k+1}번째 · 코드 ${n}${estimated(n,custom)?' · 기본 일정 대조 추정':custom[n]?' · 직접 지정':''}"><span>${esc(name(n,custom))}</span></div>`).join('')}</div>`
+    ${day.map((n,k)=>{
+     const type=kind(n,custom)
+     return `<div class="tr-slot" data-kind="${type}" title="${date} · ${k+1}번째 · 코드 ${n}${estimated(n,custom)?' · 기본 일정 대조 추정':custom[n]?' · 직접 지정':''}">${slotIcon(type)}<span>${esc(name(n,custom))}</span></div>`
+    }).join('')}</div>`
   }).join('')
   const warning=[...checks,...(accepted?[]:diffs)]
   const boundary=[]
@@ -382,7 +395,8 @@ const Training=(()=>{
    const health=r?[r.stage_hint||'회복 중',r.type_name_hint,r.earliest_hint && r.latest_hint?`${md(r.earliest_hint)}~${md(r.latest_hint)}`:null].filter(Boolean).map(esc).join(' · '):s.management?.recovery_table_read&&m?'기록 없음':'미확인'
    return `<tr><td><b>${face(p)}${esc(p.name)}</b>${first(p)?'':' <small>1군 외</small>'}</td>
     <td>${scoreCell(p)}</td><td>${timingLabel(p)}${reasonCell(p)}</td>
-    <td>${pct(m?.condition_pct)}</td><td>${pct(m?.sharpness_pct)}</td>
+    <td>${level(m?.condition_pct,100,'condition',pct(m?.condition_pct))}</td>
+    <td>${level(m?.sharpness_pct,100,'sharpness',pct(m?.sharpness_pct))}</td>
     <td>${count(7)}</td><td>${count(14)}</td><td>${count(28)}</td>
     <td>${esc(t?.role_hint?.label_hint||t?.role_hint?.code)}</td>
     <td>${esc(t?.focus_hint||(t?`코드 ${t.focus_code}`:null))}</td><td class="${r?'tr-care':''}">${health}</td></tr>`

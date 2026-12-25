@@ -5,7 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; img-src data:; base-uri 'none'; form-action 'none'">
 <title>FM20 Companion /*VERSION*/ · 경기 분석과 선수단</title>
-<style>/*STYLE*/
+<style>
+:root{--stadium:url("data:image/jpeg;base64,/*STADIUM*/")}
+/*STYLE*/
 /*MATCHDAY_STYLE*/
 /*REMATCH_STYLE*/
 /*RECORDS_STYLE*/
@@ -20,12 +22,12 @@
   <path d="M8 10H26M8 17H21M8 24H16" fill="none" stroke="var(--base)" stroke-width="3.4"/>
   </svg><div>FM20 <span>Companion</span></div></div>
   <nav id="mainnav" aria-label="화면">
-    <button data-page="match" aria-current="page">경기 분석</button>
-    <button data-page="season">시즌 결산</button>
-    <button data-page="players">선수단</button>
-    <button data-page="training">훈련</button>
-    <button data-page="social">SNS</button>
-    <button data-page="live">실시간</button>
+    <button data-page="match" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4.5" width="20" height="15" rx="2"/><path d="M12 5v14M2 9h3v6H2m20-6h-3v6h3"/><circle cx="12" cy="12" r="3"/></svg>경기 분석</button>
+    <button data-page="season"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v5c0 5-3.2 8-6 8s-6-3-6-8zM6 5H2c0 4 1.5 6.5 5 7m11-7h4c0 4-1.5 6.5-5 7m-5 4v5m-4 0h8"/></svg>시즌 결산</button>
+    <button data-page="players"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="7.5" r="3.8"/><path d="M2 20c0-7.8 14-7.8 14 0M16 4a3.8 3.8 0 0 1 0 7.1M18 14.6c2.7.7 4 2.4 4 5.4"/></svg>선수단</button>
+    <button data-page="training"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20 10.5 4q1.5-3 3 0L20 20M2 20h20M9 8h6m-8 5h10"/></svg>훈련</button>
+    <button data-page="social"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17V6q0-3 3-3h12q3 0 3 3v9q0 3-3 3H9l-6 3zM7 9h10M7 13h6"/></svg>SNS</button>
+    <button data-page="live"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="2" fill="currentColor"/><path d="M7.8 7.8a6 6 0 0 0 0 8.4m8.4 0a6 6 0 0 0 0-8.4M5 5a10 10 0 0 0 0 14m14 0a10 10 0 0 0 0-14"/></svg>실시간</button>
   </nav>
   <div class="actions">
   <button id="fontButton" aria-label="글꼴 설정" aria-haspopup="dialog" aria-controls="fontDialog" title="글꼴 설정" disabled><b aria-hidden="true">Aa</b><span>글꼴</span></button>

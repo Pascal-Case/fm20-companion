@@ -12,15 +12,19 @@
 .sn-files select{width:min(340px,40vw)}
 .sn-filters{display:grid;grid-template-columns:86px 104px minmax(120px,1fr) 112px minmax(144px,1.3fr) 172px auto;gap:10px;align-items:end;margin:16px 0}
 .sn-filters label{display:grid;gap:5px}
-.sn-summary{padding:16px 20px;background:var(--side);border-block:1px solid var(--border)}
+.sn-summary{padding:16px 20px;background:linear-gradient(105deg,var(--pitch),var(--side) 48%);border:1px solid var(--border);border-radius:12px}
 .sn-heading h2{font-size:18px}
 .sn-heading small{margin-left:4px;white-space:nowrap}
 .sn-goal input{width:75px;font-size:14px}
 .sn-summary-body{display:grid;grid-template-columns:minmax(235px,1fr) 1.25fr;gap:4%;align-items:center;margin:14px 0 4px}
-.sn-summary figure{margin:0}
-.sn-summary svg{display:block;width:100%;max-height:135px}
+.sn-summary figure{margin:0;min-width:0}
+.sn-summary figure svg{display:block;width:100%;max-height:135px}
+#sn-plot{cursor:crosshair;touch-action:pan-y}
+.season .sn-point{font-size:13px;gap:2px 8px;min-height:24px;margin-top:3px}
+.sn-point span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1}
+.sn-point b{color:var(--accent);font-weight:650}
 .season figcaption{font-size:13px;gap:6px;color:var(--muted)}
-.season figcaption b{font-size:18px;color:var(--accent)}
+.season figcaption b{font-size:24px;color:var(--accent)}
 .season figcaption span{margin-left:auto;display:flex;gap:6px;align-items:center}
 .season figcaption span:before{content:"";width:25px;border-bottom:2px dashed var(--previous)}
 .sn-summary dl{display:grid;grid-template-columns:1.1fr 1fr;column-gap:5%;margin:0}
@@ -28,6 +32,9 @@
 .sn-summary :is(dt,dd){margin:0}
 .sn-summary dt{color:var(--muted);font-size:13px}
 .sn-summary dd{color:var(--ink);font-weight:650;font-size:15px}
+.sn-summary dl div:nth-child(-n+2) dd{font-size:18px;font-weight:750}
+.season #sn-apply{background:var(--accent);color:var(--base);border-color:var(--accent);font-weight:700}
+.season #sn-apply:hover{background:var(--ink);border-color:var(--ink)}
 .sn-race{gap:8px 28px;margin-top:16px;border-top:1px solid var(--border);padding-top:12px;color:var(--muted)}
 .sn-race b{margin-left:3px}
 .sn-warn,#sn-message:not(:empty){color:var(--focus);font-size:13px;padding-block:8px}
@@ -88,6 +95,9 @@
  .sn-filters label:nth-child(5){grid-column:span 2}
 }
 @media(max-width:880px){
+ .sn-summary dl div:nth-child(-n+2) dd{font-size:14px}
+ .season .sn-point{font-size:12px;display:grid;grid-template-columns:minmax(0,1fr)}
+ .sn-point span{white-space:normal}
  .brand{font-size:16px;gap:6px}
  .actions{gap:10px}
  .sn-players{display:grid;grid-template-columns:1fr 1fr}

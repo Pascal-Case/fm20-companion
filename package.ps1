@@ -17,6 +17,8 @@ try {
     $tracked = git -c core.quotepath=false ls-files
     if ($LASTEXITCODE -or !$tracked) { throw 'Cannot inspect tracked files' }
     foreach ($file in $tracked) {
+        # The dashboard embeds this illustration in the executable and offline HTML.
+        if ($file -ceq 'web/stadium.jpg') { continue }
         if ($file -match '(^|/)(target|dist|validation|saves|games|node_modules|WebView2|matches|\.env[^/]*)($|/)|\.(fm|pkm|htm|sql|log|sqlite3?|db|zip|exe|dll|png|jpe?g|webp|csv)$' -or
             ($file -match '\.(html|json)$' -and $file -cnotin 'web/index.html','package.json','package-lock.json')) {
             throw "Unexpected data or generated file in Git: $file"
