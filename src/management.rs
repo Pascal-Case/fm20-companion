@@ -3,7 +3,7 @@ use crate::{fixtures, medical, savegame::Player, training};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-pub const SCHEMA: u8 = 2;
+pub const SCHEMA: u8 = 6;
 
 pub fn word(b: &[u8], i: usize) -> Option<u32> {
     Some(u32::from_le_bytes(b.get(i..i + 4)?.try_into().ok()?))
@@ -25,7 +25,7 @@ fn leap(y: u16) -> bool {
 pub fn year_days(y: u16) -> u16 {
     365 + u16::from(leap(y))
 }
-fn iso(y: u16, mut d: u16) -> Option<String> {
+pub(crate) fn iso(y: u16, mut d: u16) -> Option<String> {
     if !(1900..=2500).contains(&y) || d == 0 {
         return None;
     }
@@ -82,10 +82,25 @@ pub struct PlayerState {
     fatigue_raw_hint: i16,
     condition_raw_hint: u16,
     training: Option<training::Individual>,
+    #[serde(default)]
+    pub training_satisfaction_hint: Option<training::Satisfaction>,
     pub medical: medical::Record,
     club_appearances: Option<Appearances>,
 }
 impl PlayerState {
+    pub fn compare_training(&mut self, prior: &Self, same_file: bool) {
+        if let (Some(current), Some(old)) = (
+            &mut self.training_satisfaction_hint,
+            &prior.training_satisfaction_hint,
+        ) {
+            current.previous_score_raw = if same_file {
+                old.previous_score_raw
+            } else {
+                Some(old.score_raw)
+            };
+        }
+    }
+
     pub fn read(r: &[u8], surname: usize) -> Self {
         // The core player parser already checked these words and both 0..10000 ranges.
         let morale_raw = r.get(111).copied().filter(|v| (1..=20).contains(v));
@@ -100,6 +115,7 @@ impl PlayerState {
             fatigue_raw_hint: crate::savegame::short(r, 118) as i16,
             condition_raw_hint,
             training: training::individual(r.get(..surname).unwrap_or_default()),
+            training_satisfaction_hint: r.get(surname..).and_then(training::satisfaction),
             medical: medical::Record::read(r.get(..surname).unwrap_or_default()),
             club_appearances: None,
         }
@@ -224,14 +240,30 @@ fn interactions(b: &[u8], club: u32, roster: &Roster) -> Option<Vec<Interaction>
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Report {
     pub schema: u8,
+    #[serde(default)]
+    parser_version: String,
     as_of: Option<String>,
     pub as_of_source: Option<String>,
     club_matches_28d: Option<usize>,
     training: Option<training::Plan>,
+    #[serde(default)]
+    training_error: Option<String>,
     recovery_table_read: bool,
     injury_history_table_read: bool,
     interaction_candidates: Option<Vec<Interaction>>,
     complaints_available: bool,
+}
+
+impl Report {
+    pub fn classify_training(&self, players: &mut [Player]) {
+        for p in players {
+            if let Some(state) = &mut p.management
+                && let Some(item) = &mut state.training_satisfaction_hint
+            {
+                item.classify(self.recovery_table_read && !state.medical.is_recovering());
+            }
+        }
+    }
 }
 
 pub fn read(
@@ -257,7 +289,14 @@ pub fn read(
         })
         .collect();
     let as_of = iso(year, day);
-    let training = club.and_then(|c| training::plan(&table("training_man")?, c, &roster));
+    let calendar = club.ok_or("구단 식별 불가").and_then(|c| {
+        let data = table("training_man").ok_or("팀 훈련 자료 없음 또는 읽기 실패")?;
+        training::plan(&data, c, &roster)
+    });
+    let (training, training_error) = match calendar {
+        Ok(plan) => (Some(plan), None),
+        Err(reason) => (None, Some(reason.to_owned())),
+    };
     let interaction_candidates =
         club.and_then(|c| interactions(&table("interaction_manager")?, c, &roster));
     let recovery_table_read = table("injury_manager")
@@ -276,17 +315,22 @@ pub fn read(
     let club_matches_28d = club
         .filter(|c| *c == history.team_id)
         .and_then(|_| appearances(players, history, year, day));
-    Report {
+    let report = Report {
         schema: SCHEMA,
+        parser_version: env!("CARGO_PKG_VERSION").into(),
         as_of_source: None,
         as_of,
         club_matches_28d,
         training,
+        training_error,
         recovery_table_read,
         injury_history_table_read,
         interaction_candidates,
+        // A training reason candidate may outlive the complaint itself.
         complaints_available: false,
-    }
+    };
+    report.classify_training(players);
+    report
 }
 
 #[cfg(test)]
