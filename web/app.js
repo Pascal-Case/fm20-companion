@@ -370,6 +370,7 @@ function revealSelection(){
 function matchDetail(){
  GoalReplay.close(false)
  const f=view.fixture
+ $('detail').dataset.us=f?.us??''
  if(!f){
   $('detail').innerHTML=games.length
    ? `<div class="empty">선택한 대회와 장소에 해당하는 경기가 없습니다.<br><button id="resetScope">전체 경기 보기</button></div>`

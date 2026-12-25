@@ -4,7 +4,8 @@
  --base:#0a1322;--side:#0f1c2e;--panel:#14253b;--field:#172c44;--pitch:#142f47;
  --border:#293d55;--edge:#45617d;--rail:#587797;--hover:#1b314b;--selected:#1a4051;
  --ink:#f2f7ff;--text:#d6e3f2;--muted:#a4b9d0;--accent:#5ce1c6;--focus:#ffe38a;
- --home:#77b9ff;--away:#ff9488;--win:#163e3c;--loss:#512935;--warn:#45361d;
+ --blue:#77b9ff;--red:#ff9488;--win:#163e3c;--loss:#512935;--warn:#45361d;
+ --home:var(--blue);--away:var(--red);
  --previous:#779abd;--gutter:clamp(16px,2.5vw,42px);--group:72px;--pad:16px;
  --system-font:"Segoe UI Variable Text","Segoe UI","Malgun Gothic",sans-serif;
  font:14px/1.45 var(--chosen-font,"Segoe UI Variable Text"),"Segoe UI","Malgun Gothic",sans-serif;
@@ -88,9 +89,9 @@ tr[aria-selected=true],tr[aria-selected=true]:hover{background:var(--selected)}
 .game[aria-pressed=true] .opp b,tr[aria-selected=true] button{color:var(--accent)}
 .verdict{display:grid;place-items:center;font-weight:700;font-size:13px;border-radius:5px;height:27px;width:27px;color:var(--text);background:var(--border)}
 [data-v=승]{background:var(--win);color:var(--accent)}
-[data-v=패]{background:var(--loss);color:var(--away)}
+[data-v=패]{background:var(--loss);color:var(--red)}
 .rival{min-width:0;display:flex;align-items:center;justify-content:center}
-.game .rival .kit{display:block;width:100%;max-width:100%}
+.game .rival .kit{display:block;width:100%;max-width:100%;color:var(--red)}
 .club-badge{aspect-ratio:1;object-fit:contain;filter:drop-shadow(0 0 .7px #fff) drop-shadow(0 1px 1px #060f20a6)}
 .game-info{min-width:0;container-type:inline-size}
 .game-top,.game-meta{display:flex;align-items:center;gap:8px;white-space:nowrap}
@@ -129,7 +130,9 @@ tr[aria-selected=true],tr[aria-selected=true]:hover{background:var(--selected)}
 #detail{padding:clamp(16px,1.8vw,30px) var(--gutter) 30px}
 #detail>*{max-width:1150px;margin-inline:auto}
 .board{background:var(--base);position:relative;isolation:isolate;overflow:hidden;border:1px solid var(--edge);border-radius:12px;padding:15px clamp(16px,2vw,30px)}
-/* Home and away share the same field. Keep the two banks of lights in frame. */
+/* The stadium image has blue lights on the left. Mirror only the backdrop. */
+#detail[data-us="1"]{--home:var(--red);--away:var(--blue)}
+#detail[data-us="1"] .board::before{transform:scaleX(-1)}
 .board::before{
  content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;
  background:
@@ -173,7 +176,7 @@ tr[aria-selected=true],tr[aria-selected=true]:hover{background:var(--selected)}
 .section-title h3 span{font-size:14px;font-weight:500;color:var(--text);margin-left:5px}
 .section-title>span,.sample-list{font-size:12.5px;color:var(--muted)}
 .metric-group{display:grid;grid-template-columns:var(--group) minmax(0,1fr);border-bottom:1px solid var(--edge)}
-.metric-group h4{display:flex;align-items:center;justify-content:center;gap:7px;flex-direction:column;font-size:13px;font-weight:650;color:var(--home);background:color-mix(in srgb,currentColor 9%,var(--base))}
+.metric-group h4{display:flex;align-items:center;justify-content:center;gap:7px;flex-direction:column;font-size:13px;font-weight:650;color:var(--blue);background:color-mix(in srgb,currentColor 9%,var(--base))}
 .metric-group:nth-of-type(2) h4{color:var(--accent)}
 .metric-group:nth-of-type(3) h4{color:var(--focus)}
 .metric-grid{display:grid;grid-template-columns:minmax(118px,1.6fr) minmax(108px,1.4fr) repeat(2,minmax(62px,1fr)) minmax(76px,1fr) minmax(70px,.85fr);align-items:center;padding:0 var(--pad);gap:8px;text-align:right}
@@ -189,14 +192,14 @@ tr[aria-selected=true],tr[aria-selected=true]:hover{background:var(--selected)}
 .metric strong{font-weight:700;font-size:16px}
 .metric b{font-weight:600}
 .bars{display:flex;margin:auto;justify-content:center;align-items:end;gap:3px;height:24px}
-.bars i{display:block;width:clamp(6px,.63vw,10px);background:linear-gradient(var(--home),var(--rail));border-radius:2px 2px 0 0}
+.bars i{display:block;width:clamp(6px,.63vw,10px);background:linear-gradient(var(--blue),var(--rail));border-radius:2px 2px 0 0}
 .bars i:last-child{background:var(--accent);margin-left:2px}
 .bars i.missing{background:none;border-bottom:2px dotted var(--muted)}
-.gain{color:var(--accent)}.loss{color:var(--away)}.neutral{color:var(--muted);font-weight:400}
+.gain{color:var(--accent)}.loss{color:var(--red)}.neutral{color:var(--muted);font-weight:400}
 .sample-list{padding:12px 18px 14px;background:var(--side)}
 .sample-list>b{display:block;margin-bottom:6px}
 .sample{display:grid;grid-template-columns:1fr 1.7fr .6fr minmax(112px,1fr);align-items:center;gap:10px;border-top:1px solid var(--border);padding:4px 0}
-.sample button{font-weight:600;color:var(--home);min-height:32px}
+.sample button{font-weight:600;color:var(--blue);min-height:32px}
 .sample b,.sample strong{font-size:13px}
 .sample span:nth-child(3),.sample strong{text-align:right}
 .sample.current{background:var(--field);min-height:40px}
@@ -239,7 +242,7 @@ td button{font-weight:650;color:var(--ink)}
 .recent div i{display:block;height:6px;border-radius:2px}
 .recent>span:last-child{text-align:right}
 .recent i:first-child,.legend i:first-child{background:var(--accent)}
-.recent i+i,.legend i+i{background:var(--away)}
+.recent i+i,.legend i+i{background:var(--red)}
 .players{display:grid;grid-template-columns:minmax(0,1fr) clamp(290px,26%,385px);background:var(--base)}
 .roster{display:flex;flex-direction:column;overflow:hidden}
 .toolbar{padding:18px 24px 6px;gap:10px}
@@ -572,7 +575,7 @@ th button{width:100%;min-height:34px}
 .phase .preset{grid-column:1/-1}
 .phase strong,.phase-head>span:last-child:not(:nth-child(2)){text-align:right}
 .phase-head{font-size:12px;background:var(--field);padding-block:8px}
-button.phase .phase-time{color:var(--home);text-decoration:underline;text-underline-offset:4px}
+button.phase .phase-time{color:var(--blue);text-decoration:underline;text-underline-offset:4px}
 button.phase[aria-pressed=true]{background:var(--selected)}
 button.phase[aria-pressed=true] b{color:var(--accent)}
 .hint-link,.uncertain{font-size:12.5px;color:var(--muted)}
