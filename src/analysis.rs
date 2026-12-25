@@ -15,11 +15,27 @@ fn read_with_squad(dir: &Path, folder: &Path, src: &Source) -> Result<(Snapshot,
     let mut last = anyhow::anyhow!("기준 선수단 HTML 없음");
     // FM exports may have been moved. Revalidate the collector's roster against
     // the requested save before falling back to the available HTML files.
-    let cached = crate::sources::cached_squad(dir);
+    let collection = crate::sources::Sources::open(dir);
+    let cached = collection.squad;
     if let Some(base) = &cached {
         let window = fixtures::Window::load(dir, &src.name())?;
-        match savegame::read(src, base, window) {
-            Ok(snapshot) if snapshot.club_id.is_some() => return Ok((snapshot, base.clone())),
+        let tracker = collection
+            .snapshot
+            .as_ref()
+            .and_then(savegame::roster::Tracker::new);
+        let result = savegame::read_tracked(src, base, window, tracker.as_ref());
+        // A deliberately selected historical file may predate the tracked roster.
+        let result = if tracker.is_some() && result.is_err() {
+            savegame::read(src, base, fixtures::Window::load(dir, &src.name())?)
+        } else {
+            result
+        };
+        match result {
+            Ok(snapshot) if snapshot.club_id.is_some() => {
+                let squad =
+                    savegame::roster::project(base, &snapshot).unwrap_or_else(|| base.clone());
+                return Ok((snapshot, squad));
+            }
             Ok(_) => last = anyhow::anyhow!("구단 식별 불가"),
             Err(error) => last = error,
         }
@@ -41,7 +57,8 @@ fn read_with_squad(dir: &Path, folder: &Path, src: &Source) -> Result<(Snapshot,
                     path.metadata()?.modified()? == stamp,
                     "기준 명단 변경 · 다시 시도하세요"
                 );
-                return Ok((snapshot, base));
+                let squad = savegame::roster::project(&base, &snapshot).unwrap_or(base);
+                return Ok((snapshot, squad));
             }
             Ok(_) => last = anyhow::anyhow!("구단 식별 불가"),
             Err(error) => last = error,

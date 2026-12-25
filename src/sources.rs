@@ -1,7 +1,7 @@
 //! File sources have separate clocks. A failed import never advances either clock.
 use crate::{
     now, save,
-    savegame::{self, Snapshot, Source},
+    savegame::{self, Snapshot, Source, roster},
     squad::{self, Squad, Stamp},
 };
 use anyhow::{Result, ensure};
@@ -56,13 +56,7 @@ fn coverage(previous: &Snapshot, next: &Snapshot) -> (usize, usize) {
     let mut total = 0;
     let mut found = 0;
     for p in &previous.players {
-        if p.identity.as_ref().is_some_and(|info| {
-            info.baseline
-                && matches!(
-                    info.relation.as_str(),
-                    "first_team" | "other_squad_candidate" | "loan_out_candidate"
-                )
-        }) {
+        if roster::member(p) {
             total += 1;
             found += usize::from(retained.contains(&(p.uid, p.birth_year)));
         }
@@ -87,6 +81,8 @@ struct Pending {
 
 #[derive(Clone, Default, Serialize)]
 pub struct SourceState {
+    pub roster_from_save: bool,
+    pub roster_count: usize,
     pub html_file: Option<String>,
     pub html_modified_unix_ms: Option<u64>,
     pub html_imported_unix_ms: Option<u64>,
@@ -105,6 +101,7 @@ type Job = JoinHandle<(Option<Squad>, Result<Snapshot>)>;
 #[derive(Default)]
 pub struct Sources {
     pub squad: Option<Squad>,
+    projected: Option<Squad>,
     pub snapshot: Option<Snapshot>,
     pub state: SourceState,
     seen: Vec<Stamp>,
@@ -115,6 +112,9 @@ pub struct Sources {
     pub revision: u64,
 }
 impl Sources {
+    pub fn current(&self) -> Option<&Squad> {
+        self.projected.as_ref().or(self.squad.as_ref())
+    }
     pub fn job_finished(&self) -> bool {
         self.job.as_ref().is_some_and(|job| job.is_finished())
     }
@@ -129,8 +129,13 @@ impl Sources {
         {
             report.classify_training(&mut s.players);
         }
+        let projected = squad
+            .as_ref()
+            .zip(snapshot.as_ref())
+            .and_then(|(base, s)| roster::project(base, s));
         Self {
             squad,
+            projected,
             snapshot,
             revision: 1,
             ..Self::default()
@@ -151,7 +156,9 @@ impl Sources {
         self.state.html_offer = None;
         self.state.html_warning = None;
         if self.seen.is_empty() {
-            self.state.html_warning = Some("선수단 HTML 없음 · 이전 자료만 유지".into());
+            if self.projected.is_none() {
+                self.state.html_warning = Some("선수단 HTML 없음 · 저장된 명단 사용".into());
+            }
             return Ok(());
         }
         let mut warning = None;
@@ -205,6 +212,7 @@ impl Sources {
             }
             save(dir, "squad.json", &candidate)?;
             self.squad = Some(candidate);
+            self.projected = None;
             self.snapshot = None;
             self.next_attempt = 0;
             self.revision += 1;
@@ -296,6 +304,10 @@ impl Sources {
         } else {
             save(dir, "save_squad.json", &s)?;
         }
+        self.projected = self
+            .squad
+            .as_ref()
+            .and_then(|base| roster::project(base, &s));
         self.snapshot = Some(s);
         self.revision += 1;
         Ok(())
@@ -412,7 +424,7 @@ impl Sources {
         let window = crate::fixtures::Window::load(dir, &src.name())?;
         let current = self.snapshot.as_ref().is_some_and(|s| {
             src.matches(s)
-                && s.player_schema == 1
+                && s.player_schema == savegame::PLAYER_SCHEMA
                 && s.management
                     .as_ref()
                     .is_some_and(|m| m.schema == crate::management::SCHEMA)
@@ -452,8 +464,13 @@ impl Sources {
         .into();
         let read = {
             let src = src.clone();
+            let tracker = self
+                .snapshot
+                .as_ref()
+                .filter(|s| !current && s.same_baseline(&base))
+                .and_then(roster::Tracker::new);
             move || {
-                let data = savegame::read(&src, &base, window);
+                let data = savegame::read_tracked(&src, &base, window, tracker.as_ref());
                 (current.then_some(base), data)
             }
         };
@@ -495,6 +512,8 @@ impl Sources {
             self.state.save_status = format!("갱신 보류 · {e}");
             self.next_attempt = now() + 30000;
         }
+        self.state.roster_from_save = self.projected.is_some();
+        self.state.roster_count = self.current().map_or(0, |r| r.players.len());
         let s = &mut self.state;
         let html = self.squad.as_ref();
         s.html_file = html.map(|r| r.source.clone());
@@ -531,7 +550,7 @@ mod tests {
             "source":src.name(),"source_size":src.size,"file_modified_unix_ms":src.modified,
             "club_id":club,"baseline":base.source,"baseline_modified_unix_ms":base.file_modified_unix_ms,
             "year":2025,"day_code":12,"ca_differences":0,"pa_differences":0,
-            "imported_unix_ms":1,"unmatched":[],"players":players,"player_schema":1,
+            "imported_unix_ms":1,"unmatched":[],"players":players,"player_schema":savegame::PLAYER_SCHEMA,
             "history":{"schema":crate::fixtures::SCHEMA,"matches":[],"team_id":1,"skipped":0},
             "management":{"schema":crate::management::SCHEMA,"recovery_table_read":true,
                 "injury_history_table_read":true,"complaints_available":false}
@@ -550,6 +569,54 @@ mod tests {
             serde_json::json!({"source":file,"players":players,"file_modified_unix_ms":1}),
         )
         .unwrap()
+    }
+
+    #[test]
+    fn latest_save_updates_membership_and_ages_without_overwriting_export() -> Result<()> {
+        let dir =
+            std::env::temp_dir().join(format!("fm20-projection-{}-{}", std::process::id(), now()));
+        fs::create_dir_all(&dir)?;
+        let source = Source {
+            path: "test.fm".into(),
+            modified: 50,
+            size: 1,
+        };
+        let mut base = roster("older.html", 10);
+        let mut report = sample(&source, &base, Some(1));
+        base.date_hint = Some("2025-01-13".into());
+        assert!(roster::project(&base, &report).is_none());
+        base.date_hint = Some("2025-01-11".into());
+        report.players[0].identity.as_mut().unwrap().relation = "baseline_only".into();
+        report.players[1].identity.as_mut().unwrap().relation = "loan_out_candidate".into();
+        report.players[2].identity.as_mut().unwrap().relation = "future_link_candidate".into();
+        let mut signing = report.players[0].clone();
+        signing.uid = 303;
+        signing.birth_year = 2007;
+        signing.birth_day = Some(13);
+        let info = signing.identity.as_mut().unwrap();
+        info.baseline = false;
+        info.relation = "other_squad_candidate".into();
+        report.players.push(signing);
+        save(&dir, "squad.json", &base)?;
+        let mut sources = Sources::open(&dir);
+        sources.publish(&dir, &source, report.clone(), None)?;
+        let reopened = Sources::open(&dir);
+        let current = reopened.current().unwrap();
+        assert_eq!(current.players.len(), 9);
+        assert!(current.save_uids.contains(&2));
+        assert!(!current.save_uids.contains(&1) && !current.save_uids.contains(&3));
+        let n = current.save_uids.iter().position(|id| *id == 303).unwrap();
+        assert_eq!(current.players[n]["이름"], "Player 0");
+        assert_eq!(current.players[n]["나이"], "17");
+        assert!(!current.players[n].contains_key("현재 기량"));
+        report.day_code = 13;
+        assert_eq!(
+            roster::project(&base, &report).unwrap().players[n]["나이"],
+            "18"
+        );
+        assert_eq!(cached_squad(&dir).unwrap().players, base.players);
+        fs::remove_dir_all(dir)?;
+        Ok(())
     }
 
     #[test]
@@ -646,6 +713,7 @@ mod tests {
             file_modified_unix_ms: 0,
             imported_unix_ms: 0,
             date_hint: None,
+            save_uids: vec![],
         };
         for name in ["Alpha Green", "Beta Green", "Gamma Green", "Blue"] {
             a.players.push([("이름".to_string(), name.into())].into());

@@ -487,6 +487,22 @@ test('Same name with distinct UIDs, unused substitutes and missing appearances s
   assert.ok(ambiguous.filter(p=>p.name==='Test Player').every(p=>p.ca==null))
 })
 
+test('A projected roster binds namesakes by save ID and keeps past appearances separate',()=>{
+  const squad={players:[{'이름':'Lee','나이':'17'},{'이름':'Lee','나이':'23','현재 기량':'135'}],save_uids:[8,2]}
+  const save={players:[
+    {name:'Lee',uid:2,ca:137,pa:151,identity:{baseline:true}},
+    {name:'Lee',uid:8,ca:112,pa:180,identity:{baseline:false,relation:'first_team'}},
+    {name:'Next',uid:5,ca:130,pa:160,identity:{baseline:false,relation:'future_link_candidate'}}
+  ]}
+  const game=fixture(1,0)
+  game.lineup=[{name:'Lee',uid:2,played:true,started:true,goals:1,assists:0},{name:'Gone',uid:9,played:false}]
+  const data=A.players(squad,save,A.scope([game]))
+  assert.deepEqual(data.map(p=>[p.uid,p.ca,p.named,!!p.html]),[[8,112,0,true],[2,137,1,true],[9,undefined,1,false]])
+  assert.equal(data[0].base,null)
+  assert.equal(data[1].base,2)
+  assert.deepEqual(A.players(squad,save,A.scope([]),true).map(p=>p.uid),[8,2,5])
+})
+
 test('Home always scores on the left and the verdict follows our team', () => {
   for (const us of [0,1]) {
     for (const [home,away,result] of [[0,2,'패승'],[3,1,'승패'],[1,1,'무무']]) {

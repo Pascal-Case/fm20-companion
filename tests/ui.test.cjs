@@ -84,6 +84,40 @@ test('Linked pack uses internal UID and name, reuses portraits, and cannot leak 
   assert.deepEqual(errors,[])
 })
 
+test('A save refresh replaces the open squad without another HTML export',async t=>{
+  const browser=await chromium.launch({executablePath:process.env.QA_BROWSER||undefined})
+  t.after(()=>browser.close())
+  const p=await browser.newPage({viewport:{width:900,height:640},offline:true})
+  const errors=[]
+  p.on('pageerror',e=>errors.push(e.message))
+  p.setDefaultTimeout(4000)
+  await p.setContent(page)
+  const load=v=>p.evaluate(v=>receive(v),v)
+  const el=s=>p.locator(s)
+  const data=snapshot(2)
+  data.save.club_id=1
+  await load(data)
+  await el('[data-page=players]').click()
+  assert.equal(await el('#count').textContent(),'3')
+  data.squad.save_uids=[1,2,3,9]
+  data.squad.players.push({'이름':'New signing','나이':'17','포지션':'DC'})
+  data.save.players.push({name:'New signing',uid:9,team_id:2,ca:119,pa:175,
+    identity:{baseline:false,relation:'other_squad_candidate'}})
+  await load(data)
+  assert.equal(await el('#count').textContent(),'4')
+  assert.match(await el('#abilityHint').textContent(),/명단·CA·PA 자동 갱신/)
+  await el('tr[data-select="uid-9"] td').nth(1).click()
+  assert.match(await el('#player .bio').innerText(),/산하 선수단.*17세/)
+  assert.match(await el('#player .ability').innerText(),/119[\s\S]*175/)
+  data.squad.players.shift()
+  data.squad.save_uids.shift()
+  data.save.players.shift()
+  await load(data)
+  assert.equal(await el('#count').textContent(),'3')
+  assert.equal(await el('tr[data-select="uid-1"]').count(),0)
+  assert.deepEqual(errors,[])
+})
+
 test('Roster warnings stay local, dismiss per export and only send a confirmed offer ID',async t=>{
   const browser=await chromium.launch({executablePath:process.env.QA_BROWSER||undefined})
   t.after(()=>browser.close())

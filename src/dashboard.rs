@@ -42,12 +42,14 @@ fn document() -> String {
 // Export never copies raw OCR lines, internal candidates or personal file paths.
 pub fn export(dir: &Path) -> Result<()> {
     let s = Sources::open(dir);
-    ensure!(s.squad.is_some(), "내보낼 명단이 없습니다");
+    let squad = s
+        .current()
+        .ok_or_else(|| anyhow::anyhow!("내보낼 명단이 없습니다"))?;
     let logos = crate::documents()
         .map(|folder| crate::logos::load(&folder, s.snapshot.as_ref()))
         .unwrap_or_default();
     let mut data =
-        serde_json::json!({"static":true, "squad":s.squad, "save":s.snapshot,"logos":logos});
+        serde_json::json!({"static":true, "squad":squad, "save":s.snapshot,"logos":logos});
     if let Some(o) = data["squad"].as_object_mut() {
         o.remove("source");
     }
@@ -101,8 +103,17 @@ pub fn export(dir: &Path) -> Result<()> {
             }
         }
         if let Some(rows) = o.get_mut("players").and_then(|v| v.as_array_mut()) {
-            rows.retain(|p| p["identity"]["baseline"].as_bool() != Some(false));
+            rows.retain(|p| {
+                if squad.save_uids.is_empty() {
+                    p["identity"]["baseline"].as_bool() != Some(false)
+                } else {
+                    p["uid"]
+                        .as_u64()
+                        .is_some_and(|id| squad.save_uids.iter().any(|&n| u64::from(n) == id))
+                }
+            });
             for p in rows.iter_mut().filter_map(|v| v.as_object_mut()) {
+                p.remove("birth_day");
                 p.remove("identity");
                 p.remove("profile");
                 p.remove("condition_candidate");

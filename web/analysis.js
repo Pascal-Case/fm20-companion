@@ -163,15 +163,19 @@ const MatchAnalysis = (() => {
     const byLabel = uniqueNames(html, '이름')
     const roster = []
     const byUid = new Map()
-    for (const row of html) {
-      // HTML exports may omit UIDs. Only attach an unambiguous imported identity.
-      const p = byLabel.get(row['이름']) && byName.get(row['이름'])
+    const saved = squad?.save_uids?.length ? uniqueNames(save?.players || [], 'uid') : null
+    for (const [i,row] of html.entries()) {
+      // Projected rows are ordered by their save UIDs. A namesake must never
+      // take over a row after a signing or a change of squad.
+      const match = saved?.get(squad.save_uids[i])
+      const p = saved ? (match?.name===row['이름'] ? match : null)
+        : byLabel.get(row['이름']) && byName.get(row['이름'])
       const uid = p?.uid
       const ca = p?.ca
       const profile = {
         key: uid == null ? `html-${roster.length}` : playerKey(uid),
         uid, name:row['이름'], html:row, position:row['포지션'], entries:[],
-        ca, pa:p?.pa, teamId:p?.team_id,
+        ca, pa:p?.pa, teamId:p?.team_id, relation:p?.identity?.relation,
         change:p?.previous_ca != null && ca != null ? ca - p.previous_ca : null,
         base:ca != null && /^\d+$/.test(row['현재 기량']) ? ca - Number(row['현재 기량']) : null,
         growth:p?.pa != null && ca != null ? p.pa - ca : null

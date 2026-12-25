@@ -75,7 +75,10 @@ fn render(table: HWND, squad: &Squad, snapshot: Option<&Snapshot>, keys: &[&str]
     send(table, WM_SETREDRAW, 0, 0);
     send(table, LVM_DELETEALLITEMS, 0, 0);
     for (i, row) in squad.players.iter().enumerate() {
-        let saved = snapshot.and_then(|s| s.find(&row["이름"]));
+        let saved = snapshot.and_then(|s| match squad.save_uids.get(i) {
+            Some(uid) => s.players.iter().find(|p| p.uid == *uid),
+            None => s.find(&row["이름"]),
+        });
         for (j, key) in keys.iter().enumerate() {
             let text = match *key {
                 "저장 CA" => saved.map(|p| p.ca.to_string()),
@@ -91,7 +94,7 @@ fn render(table: HWND, squad: &Squad, snapshot: Option<&Snapshot>, keys: &[&str]
                     }),
                 "HTML 대비" => saved
                     .and_then(|p| {
-                        row["현재 기량"]
+                        row.get("현재 기량")?
                             .parse::<i32>()
                             .ok()
                             .map(|old| p.ca as i32 - old)
@@ -388,7 +391,12 @@ pub fn show(rx: Receiver<Update>, dir: &Path) -> Result<()> {
                     }) = update.table
                     {
                         render(list, &squad, snapshot.as_ref(), &keys);
-                        base = format!("HTML {}명   ·   {}", squad.players.len(), squad.source);
+                        let mode = if squad.save_uids.is_empty() {
+                            "HTML"
+                        } else {
+                            "세이브 자동"
+                        };
+                        base = format!("{mode} {}명   ·   {}", squad.players.len(), squad.source);
                         saved = snapshot
                             .map(|s| {
                                 format!(

@@ -1,4 +1,4 @@
-# FM20 Companion 0.4.10-beta.7
+# FM20 Companion 0.4.10-beta.8
 
 [![Windows CI](https://github.com/Pascal-Case/fm20-companion/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Pascal-Case/fm20-companion/actions/workflows/ci.yml)
 [![베타 포함 최신 릴리스](https://img.shields.io/github/v/release/Pascal-Case/fm20-companion?include_prereleases&label=release)](https://github.com/Pascal-Case/fm20-companion/releases)
@@ -46,7 +46,15 @@ Windows x64에서 PowerShell 7, Rust stable(2024 에디션 및 rustfmt 포함), 
 1. FM에서 전체 선수단을 UTF-8 웹 페이지로 내보냅니다. 한국어 열 이름 **이름**, **포지션**, **현재 기량**, **잠재 기량**이 필요합니다. 나이가 있으면 선수 식별에 활용합니다.
 2. Windows 문서 폴더 아래 `Sports Interactive\Football Manager 2020`에 명단을 `.html` 또는 `.htm`으로 저장하고, 같은 경력의 로컬 세이브를 그 아래 `games` 폴더에 저장합니다.
 3. 앱을 실행하고 오른쪽 위 연결 상태에서 선택된 파일과 갱신 시각을 확인합니다. 가장 최근에 수정한 로컬 세이브를 우선하므로 여러 경력이 있다면 파일명을 확인하세요.
-4. 경기가 끝나면 FM에서 게임을 저장합니다. 새 저장본을 읽은 뒤 경기 분석이 갱신됩니다. 영입이나 이적으로 명단이 바뀌면 HTML도 다시 내보내세요.
+4. 이후에는 FM에서 게임을 저장하면 선수단과 경기 분석이 자동으로 갱신됩니다. 영입·방출·임대·유소년 합류 때마다 HTML을 다시 내보낼 필요가 없습니다.
+
+### 세이브로 선수단 자동 갱신
+
+처음 전체 선수단 HTML과 세이브로 구단을 확인한 뒤에는 같은 경력의 선수 ID와 생년월일을 대조합니다. 1군, 산하 선수단과 임대 보낸 선수는 현재 명단에 포함합니다. 합류 예정 선수는 실제 소속이 변경된 뒤 현재 명단에 추가합니다. 명단에서 빠진 선수의 이전 출전 기록은 경기에서 계속 볼 수 있습니다.
+
+**선수단**에서 ‘명단·CA·PA 자동 갱신’을 확인하세요. 새로 내보낸 HTML이 저장본보다 앞서 있으면 그 명단을 우선합니다. 이후 같은 날짜 또는 더 늦은 날짜의 세이브에 맞춰 다시 자동 갱신합니다. 다른 구단이거나 같은 경력인지 확인할 수 없으면 마지막으로 검증한 자료를 유지합니다.
+
+나이와 포지션은 확인 가능한 세이브 값을 사용합니다. 포지션은 숙련도 15 이상인 위치를 보여 주며, 없으면 최고 숙련 위치를 표시합니다. 급료·계약 등 **내보낸 명단** 정보는 마지막 HTML 시점의 기록입니다. 이 항목을 갱신하거나 새 경력에 연결할 때만 전체 명단을 다시 내보내세요. 원본 HTML을 이동해도 앱에 저장된 기준 명단을 사용할 수 있습니다.
 
 ### 선수단 명단 갱신
 

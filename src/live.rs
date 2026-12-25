@@ -455,6 +455,7 @@ mod tests {
             file_modified_unix_ms: 0,
             imported_unix_ms: 0,
             date_hint: None,
+            save_uids: vec![],
         };
         assert!(identify(&s, &[line("GREEN", 0), line("Blue", 0)]).is_empty());
         assert_eq!(

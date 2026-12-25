@@ -642,14 +642,15 @@ function players(){
 function updateHint(){
  const f=view.fixture
  write($('rangeHint'),f?`${selectorLabel()} · ${f.date.replaceAll('-','.')}까지 ${view.recent.length}경기`:'집계할 경기가 없습니다. 경기 분석에서 범위를 확인하세요.')
- write($('abilityHint'),`CA·PA 저장 기준   ${ts(save?.file_modified_unix_ms)}`)
+ const mode=squad?.save_uids?.length?'명단·CA·PA 자동 갱신':save?.club_id?'명단 HTML · 다음 저장부터 자동 갱신':'CA·PA 저장 기준'
+ write($('abilityHint'),`${mode}   ${ts(save?.file_modified_unix_ms)}`)
 }
 function inGroup(p){
  switch(group){
   case 'named':return p.named>0
   case 'played':return p.appearances>0
   case 'changed':return !!p.change
-  case 'team':return p.teamId!=null && p.teamId===save?.history?.team_id
+  case 'team':return !!p.html && p.teamId!=null && p.teamId===(save?.club_id??save?.history?.team_id)
   case 'prospect':return Number(p.html?.['나이'])>0 && Number(p.html['나이'])<=21
   default:return !!p.html
  }
@@ -725,7 +726,8 @@ function infoPlayer(){
  const historyRow=({g,a})=>`<button data-jump="${esc(A.key(g))}" class="person-game">
  <span>${fmtDate(g.date)}</span><b>${esc(opponent(g).name)}</b><span>${position(a)}</span><b>${pct(a.condition)}</b></button>`
  const linked=p.linked==='future_link_candidate'?'합류 예정 후보 · 세이브 기준':'세이브 연결 · 내보낸 명단에 없음'
- const label=p.html?[p.position,p.html['국적'],p.html['나이']&&`${p.html['나이']}세`].filter(Boolean).map(esc).join(' · '):p.linked?linked:'경기 기록 · 현재 명단에 없음'
+ const membership=squad?.save_uids?.length?({first_team:'1군',loan_out_candidate:'임대 중',other_squad_candidate:'산하 선수단'})[p.relation]:''
+ const label=p.html?[membership,p.position,p.html['국적'],p.html['나이']&&`${p.html['나이']}세`].filter(Boolean).map(esc).join(' · '):p.linked?linked:'경기 기록 · 현재 명단에 없음'
  const stats=a?.played?`${line('골 / 도움',`${a.goals} / ${a.assists}`)}${line('슈팅 / 유효',`${a.shots} / ${a.on_target}`)}
  ${line('패스 성공/시도',`${a.completed} / ${a.passes} · ${pct(ratio(a.completed,a.passes))}`)}`:''
  const ability=(p.html||p.linked)?`<div class="ability"><span>현재 기량 <b>${num(p.ca)}</b></span><span>잠재 기량 <b>${num(p.pa)}</b></span></div>
@@ -747,12 +749,12 @@ function infoPlayer(){
  ${entries.slice(0,5).map(historyRow).join('')||'<p class="muted">선택한 범위에 이전 기록이 없습니다.</p>'}
  ${entries.length>5?`<details id="olderGames"><summary id="moreAppearances">이전 ${entries.length-5}경기 더 보기</summary>${entries.slice(5).map(historyRow).join('')}</details>`:''}`:''}
  ${p.html?`<h3>저장 시점의 기량</h3>
- ${line('이전 저장 대비',delta(p.change))}${line('HTML 대비',delta(p.base))}${line('PA − CA',num(p.growth))}
+ ${line('이전 저장 대비',delta(p.change))}${p.base!=null?line('HTML 대비',delta(p.base)):''}${line('PA − CA',num(p.growth))}
  ${save?.compared_save_unix_ms?line('이전 저장',ts(save.compared_save_unix_ms)):''}
  <div id="trendHistory"></div>
  ${offline?'<p class="muted">전체 기량 이력은 Windows 앱에서 확인할 수 있습니다.</p>':''}
- <h3>내보낸 명단 <small>${esc(squad.date_hint||'HTML')}</small></h3>
- ${Object.entries(p.html).filter(([k])=>!['이름','포지션','국적','나이'].includes(k)).map(([k,v])=>line(esc(k),esc(v||'—'))).join('')}`:''}
+ ${p.html['현재 기량']!=null?`<h3>내보낸 명단 <small>${esc(squad.date_hint||'HTML')}</small></h3>
+ ${Object.entries(p.html).filter(([k])=>!['이름','포지션','국적','나이'].includes(k)).map(([k,v])=>line(esc(k),esc(v||'—'))).join('')}`:'<p class="muted">세이브에서 새로 확인한 선수입니다.</p>'}`:''}
  ${line('선수 ID',num(p.uid))}</div>`
  updateTrend()
 }
@@ -871,15 +873,15 @@ function sources(){
  const labels=['FM 연결','전광판','마지막 전광판 확인','마지막 화면 확인','상태','저장 파일','수정 시각','가져온 시각','선수 연결','상세 경기','명단 기준','HTML 수정 시각','세이브 이력']
  $('page').innerHTML=`<div class="live-wrap"><h1>수집 상태와 자료 출처</h1>
  ${labels.map(x=>`<div class="line"><span>${x}</span><b></b></div>`).join('')}
- <p class="muted">문서 폴더의 Sports Interactive / Football Manager 2020에 이름·포지션·현재 기량·잠재 기량을 포함한 선수단 HTML을 내보내세요. 경기 기록은 games 폴더에서 최근에 수정된 세이브를 사용합니다.</p>
+ <p class="muted">처음 연결할 때 이름·포지션·현재 기량·잠재 기량이 포함된 전체 선수단 HTML이 필요합니다. 이후에는 games 폴더에 저장할 때마다 같은 구단의 명단과 기량을 갱신합니다. 급료와 계약 등은 마지막 HTML 기준입니다.</p>
  <p class="muted">체/경은 해당 경기의 표시값입니다. 집계에는 확인된 경기만 포함합니다. — 표시는 자료가 없거나 검증을 보류한 값입니다.</p></div>`
 }
 function updateSources(c=A.connection(statusData,offline)){
  const r=statusData
  const values=[c.label,c.board,ts(r?.observed?.last_seen_unix_ms),ts(r?.last_success_unix_ms),
   offline?'오프라인 분석':r?.status,save?.source,ts(save?.file_modified_unix_ms),ts(save?.imported_unix_ms),
-  `${save?.players.length||0} / ${squad?.players.length||0}명`,`${games.length}경기 · 검증 보류 ${save?.history?.skipped??0}경기`,
-  squad?.source,ts(squad?.file_modified_unix_ms),r?.history_error||(!offline && Object.keys(trends).length?'SQLite 저장됨':'—')]
+  `현재 ${squad?.players.length||0}명 · 세이브 연결 ${save?.players.length||0}명`,`${games.length}경기 · 검증 보류 ${save?.history?.skipped??0}경기`,
+  squad?.save_uids?.length?'세이브 자동 갱신':squad?.source,ts(squad?.file_modified_unix_ms),r?.history_error||(!offline && Object.keys(trends).length?'SQLite 저장됨':'—')]
  document.querySelectorAll('.source .line b').forEach((node,i)=>write(node,values[i]))
 }
 

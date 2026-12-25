@@ -201,7 +201,7 @@ fn collect(
         // a slow full-window OCR call. No screen freshness is implied here.
         if !once
             && sent != src.revision
-            && let Some(squad) = &src.squad
+            && let Some(squad) = src.current()
         {
             sent = src.revision;
             let initial = empty_reading(
@@ -228,7 +228,7 @@ fn collect(
             Ok(f) => {
                 let ms = now();
                 last = Some(ms);
-                let screen = live::recognize(&f, src.squad.as_ref());
+                let screen = live::recognize(&f, src.current());
                 if trace && screen.board.is_some() {
                     let samples = dir.join("samples");
                     let header: Vec<_> = f.words.iter().filter(|w| w.y < f.height / 10).collect();
@@ -327,8 +327,7 @@ fn collect(
         let on_board = r.screen.as_ref().is_some_and(|s| s.board.is_some());
         let table = if !once && sent != src.revision {
             sent = src.revision;
-            src.squad
-                .as_ref()
+            src.current()
                 .map(|s| Table::new(&folder, s, src.snapshot.as_ref()))
         } else {
             None
