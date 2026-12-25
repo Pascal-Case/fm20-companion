@@ -126,6 +126,51 @@ fn attempts(b: &[u8], teams: &[Vec<Appearance>; 2], sides: &[Side; 2]) -> Option
 }
 const EVENT: usize = 48;
 const SUMMARY: usize = 20;
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Chance {
+    side: u8,
+    tick: u32,
+    uid: u32,
+}
+
+pub struct Events {
+    pub shots: Option<Vec<Shot>>,
+    pub chances: Option<Vec<Chance>>,
+}
+
+// Event 47 also occurs when the chance does not lead to a shot. Reconcile
+// independently with every player's total and both scoreboard totals.
+fn chances(table: &[u8], teams: &[Vec<Appearance>; 2], sides: &[Side; 2]) -> Option<Vec<Chance>> {
+    let mut result = Vec::new();
+    let mut counts = [vec![0u8; teams[0].len()], vec![0u8; teams[1].len()]];
+    for r in table.as_chunks::<EVENT>().0.iter().filter(|r| r[3] == 47) {
+        let (side, index) = (usize::from(r[1]), usize::from(r[2]));
+        let player = teams.get(side)?.get(index)?;
+        if !player.played {
+            return None;
+        }
+        counts[side][index] += 1;
+        result.push(Chance {
+            side: r[1],
+            tick: tick(r),
+            uid: player.uid,
+        });
+    }
+    for (side, team) in teams.iter().enumerate() {
+        if counts[side].iter().sum::<u8>() != sides[side].detail.as_ref()?.clear_cut_chances {
+            return None;
+        }
+        for (p, &count) in team.iter().zip(&counts[side]) {
+            if p.detail.as_ref()?.clear_cut_chances != count {
+                return None;
+            }
+        }
+    }
+    result.sort_by_key(|e| e.tick);
+    Some(result)
+}
+
 fn valid_event(r: &[u8], teams: &[Vec<Appearance>; 2]) -> bool {
     r[0] == 1
         && r[1] < 2
@@ -134,6 +179,28 @@ fn valid_event(r: &[u8], teams: &[Vec<Appearance>; 2]) -> bool {
         && (1..=40000).contains(&tick(r))
         && (1..=150).contains(&r[8])
 }
+fn scores(table: &[u8]) -> impl Iterator<Item = &[u8; EVENT]> {
+    table
+        .as_chunks::<EVENT>()
+        .0
+        .iter()
+        .filter(|r| (1..=3).contains(&r[3]))
+}
+
+// Scoring time is independent of whether a rebound can be linked to a
+// unique attempt. Own goals are credited to the other team.
+fn matches_goals(table: &[u8], teams: &[Vec<Appearance>; 2], goals: &[Goal]) -> bool {
+    scores(table).count() == goals.len()
+        && scores(table).zip(goals).all(|(v, g)| {
+            teams[usize::from(v[1])]
+                .get(usize::from(v[2]))
+                .is_some_and(|p| g.scorer_uid == Some(p.uid))
+                && g.kind + 1 == v[3]
+                && g.side == (v[1] ^ u8::from(g.kind == 1))
+                && [g.minute, g.added] == v[8..10]
+        })
+}
+
 fn link(
     table: &[u8],
     summaries: &[u8],
@@ -142,25 +209,14 @@ fn link(
     goals: &[Goal],
     shots: &[Shot],
 ) -> Option<Vec<GoalPath>> {
-    let mut scores = table
-        .chunks_exact(EVENT)
-        .filter(|r| (1..=3).contains(&r[3]));
     let mut paths = Vec::new();
     let mut assists = [BTreeMap::<u32, u8>::new(), BTreeMap::new()];
     let mut codes = [Histogram::new(), Histogram::new()];
     let mut used = std::collections::HashSet::new();
-    for g in goals {
-        let v = scores.next()?;
+    for (g, v) in goals.iter().zip(scores(table)) {
         let side = usize::from(v[1]);
         let scorer = teams.get(side)?.get(usize::from(v[2]))?;
         let time = tick(v);
-        if g.scorer_uid != Some(scorer.uid)
-            || g.kind + 1 != v[3]
-            || g.side != (v[1] ^ u8::from(g.kind == 1))
-            || [g.minute, g.added] != v[8..10]
-        {
-            return None;
-        }
         let flags: Vec<_> = (0..96u8)
             .filter(|&j| v[14 + usize::from(j / 8)] & (1 << (j % 8)) != 0)
             .collect();
@@ -177,7 +233,7 @@ fn link(
             flags,
         };
         if g.kind != 1 {
-            let mut records = summaries.chunks_exact(SUMMARY).filter(|r| {
+            let mut records = summaries.as_chunks::<SUMMARY>().0.iter().filter(|&r| {
                 r[15] == 1 && r[13] == v[1] && r[12] == v[2] && u32::from(short(r, 18)) == time
             });
             let r = records.next()?;
@@ -204,8 +260,10 @@ fn link(
             path.goalmouth = point(r);
             path.distance_hint = (v[29] > 0 && v[29] <= 120).then_some(v[29]);
             let mut providers = table
-                .chunks_exact(EVENT)
-                .filter(|e| e[1] == g.side && matches!(e[3], 36 | 37) && tick(e) == time);
+                .as_chunks::<EVENT>()
+                .0
+                .iter()
+                .filter(|&e| e[1] == g.side && matches!(e[3], 36 | 37) && tick(e) == time);
             if let Some(a) = providers.next() {
                 if providers.next().is_some() || a[2] == v[2] {
                     return None;
@@ -219,9 +277,6 @@ fn link(
         }
         paths.push(path);
     }
-    if scores.next().is_some() {
-        return None;
-    }
     for side in 0..2 {
         if !reconciles(&codes[side], &sides[side].detail.as_ref()?.goal_codes)
             || teams[side]
@@ -233,13 +288,12 @@ fn link(
     }
     Some(paths)
 }
-fn paths(
-    b: &[u8],
+fn scoreboard<'a>(
+    b: &'a [u8],
     teams: &[Vec<Appearance>; 2],
     sides: &[Side; 2],
     goals: &[Goal],
-    shots: &[Shot],
-) -> Option<Vec<GoalPath>> {
+) -> Option<(&'a [u8], &'a [u8])> {
     let start = teams
         .iter()
         .filter_map(|t| t.last())
@@ -249,22 +303,29 @@ fn paths(
     for hit in memchr::memchr_iter(1, b.get(start..end)?) {
         let i = start + hit;
         let count = usize::from(short(b, i - 2));
-        if !(goals.len()..=128).contains(&count) {
+        if !(goals.len().max(1)..=128).contains(&count) {
             continue;
         }
         let tail = i + count * EVENT;
         let Some(table) = b.get(i..tail) else {
             continue;
         };
-        if !table.chunks_exact(EVENT).all(|v| valid_event(v, teams)) {
+        if !table
+            .as_chunks::<EVENT>()
+            .0
+            .iter()
+            .all(|v| valid_event(v, teams))
+        {
             continue;
         }
         let n = usize::from(*b.get(tail)?);
         let Some(summaries) = b.get(tail + 1..tail + 1 + n * SUMMARY) else {
             continue;
         };
-        if let Some(paths) = link(table, summaries, teams, sides, goals, shots) {
-            return Some(paths);
+        if matches_goals(table, teams, goals)
+            && (!goals.is_empty() || chances(table, teams, sides).is_some())
+        {
+            return Some((table, summaries));
         }
     }
     None
@@ -275,19 +336,34 @@ pub fn read(
     teams: &[Vec<Appearance>; 2],
     sides: &[Side; 2],
     goals: &mut [Goal],
-) -> Option<Vec<Shot>> {
-    let mut shots = attempts(b, teams, sides)?;
-    if !goals.is_empty()
-        && let Some(paths) = paths(b, teams, sides, goals, &shots)
+) -> Events {
+    let Some(mut shots) = attempts(b, teams, sides) else {
+        return Events {
+            shots: None,
+            chances: None,
+        };
+    };
+    let mut verified = chances(&[], teams, sides);
+    if (!goals.is_empty() || verified.is_none())
+        && let Some((table, summaries)) = scoreboard(b, teams, sides, goals)
     {
-        for (i, (goal, path)) in goals.iter_mut().zip(paths).enumerate() {
-            if let Some(j) = path.shot_index {
-                shots[j].goal_index = Some(i)
+        verified = chances(table, teams, sides);
+        for (goal, event) in goals.iter_mut().zip(scores(table)) {
+            goal.event_tick = Some(tick(event));
+        }
+        if let Some(paths) = link(table, summaries, teams, sides, goals, &shots) {
+            for (i, (goal, path)) in goals.iter_mut().zip(paths).enumerate() {
+                if let Some(j) = path.shot_index {
+                    shots[j].goal_index = Some(i)
+                }
+                goal.path = Some(path);
             }
-            goal.path = Some(path);
         }
     }
-    Some(shots)
+    Events {
+        shots: Some(shots),
+        chances: verified,
+    }
 }
 #[cfg(test)]
 mod tests {
@@ -338,6 +414,7 @@ mod tests {
         ];
         let sides = [side(true), side(false)];
         let mut goals = [Goal {
+            event_tick: None,
             minute: 1,
             added: 0,
             side: 0,
@@ -362,7 +439,7 @@ mod tests {
         summary[8..].copy_from_slice(&[16, 4, 32, 4, 0, 0, 0, 1, 0, 5, 23, 0]);
         b.extend(summary);
         let mut missing = goals.clone();
-        let shots = read(&b, &teams, &sides, &mut goals).unwrap();
+        let shots = read(&b, &teams, &sides, &mut goals).shots.unwrap();
         assert_eq!(shots[0].goal_index, Some(0));
         let path = goals[0].path.as_ref().unwrap();
         assert_eq!(path.assist_uid, Some(88));
@@ -373,12 +450,43 @@ mod tests {
         }
         b[404 + EVENT + 4] += 1;
         assert_eq!(
-            read(&b, &teams, &sides, &mut missing).unwrap()[0].goal_index,
+            read(&b, &teams, &sides, &mut missing).shots.unwrap()[0].goal_index,
             None
         );
         assert!(missing[0].path.is_none());
+        assert_eq!(missing[0].event_tick, Some(23));
         b[126] = 2;
-        assert!(read(&b, &teams, &sides, &mut missing).is_none());
+        assert!(read(&b, &teams, &sides, &mut missing).shots.is_none());
+    }
+    #[test]
+    fn goalless_clear_cut_chance_requires_team_and_player_agreement_without_a_shot() {
+        let mut teams = [
+            vec![appearance(77, 0, 0, 0)],
+            vec![appearance(99, 129, 0, 0)],
+        ];
+        for team in &mut teams {
+            team[0].detail = crate::details::PlayerStats::read(&[0; 85]);
+        }
+        let mut sides = [side(false), side(false)];
+        let mut b = vec![0; 258];
+        b.extend([1, 0]);
+        let mut event = [0; EVENT];
+        event[..9].copy_from_slice(&[1, 1, 0, 47, 228, 0, 0, 0, 1]);
+        b.extend(event);
+        b.push(0);
+        sides[1].detail.as_mut().unwrap().clear_cut_chances = 1;
+        assert!(read(&b, &teams, &sides, &mut []).chances.is_none());
+        teams[1][0].detail.as_mut().unwrap().clear_cut_chances = 1;
+        let result = read(&b, &teams, &sides, &mut []);
+        assert!(result.shots.unwrap().is_empty());
+        let events = result.chances.unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(
+            (events[0].side, events[0].uid, events[0].tick),
+            (1, 99, 228)
+        );
+        sides[1].detail.as_mut().unwrap().clear_cut_chances = 2;
+        assert!(read(&b, &teams, &sides, &mut []).chances.is_none());
     }
     #[test]
     fn invalid_coordinates_are_not_zero_distance_shots() {

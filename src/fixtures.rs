@@ -12,7 +12,7 @@ use std::{
 };
 
 // Bump when a cached fixture needs to be read from its original save again.
-pub const SCHEMA: u8 = 4;
+pub const SCHEMA: u8 = 9;
 
 #[derive(Deserialize)]
 pub struct Window {
@@ -81,6 +81,8 @@ pub struct Fixture {
     #[serde(default)]
     pub shot_events: Option<Vec<crate::events::Shot>>,
     #[serde(default)]
+    pub chance_events: Option<Vec<crate::events::Chance>>,
+    #[serde(default)]
     pub recorded_preset: Option<crate::tactics::Tactic>,
     #[serde(default)]
     pub preset_matches_opening: Option<bool>,
@@ -113,6 +115,8 @@ pub struct Side {
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Goal {
+    #[serde(default)]
+    pub event_tick: Option<u32>,
     #[serde(default)]
     pub path: Option<crate::events::GoalPath>,
     #[serde(default)]
@@ -309,7 +313,7 @@ fn parse_side(
     let start = at + 150;
     for i in memchr_iter(1, b.get(start..(at + 7000).min(b.len()))?) {
         let p = start + i + 1;
-        let raw = b.get(p..p + 75)?;
+        let raw = b.get(p..p + 95)?;
         if raw[4..8] != [0; 4] || raw[9] != side as u8 || raw[10] != 2 {
             continue;
         }
@@ -323,10 +327,14 @@ fn parse_side(
         let played = started || u16at(raw, 69)? > 0;
         let slot = formation::Slot {
             uid: person.uid,
+            played,
             start: u32at(raw, 11)?,
             end: u32at(raw, 16)?,
             off: raw[54],
             on: raw[58],
+            sent_off: raw[51] == 1,
+            entered: u32at(raw, 87)?,
+            left: u32at(raw, 91)?,
         };
         ps.push(Appearance {
             row_offset: p,
@@ -397,7 +405,7 @@ fn details(
     }
     let people = identities(b, roster);
     let mut goals = Vec::new();
-    for ev in b.get(at + 36..at + 36 + 8 * count)?.chunks_exact(8) {
+    for ev in b.get(at + 36..at + 36 + 8 * count)?.as_chunks::<8>().0 {
         if ev[5] == 3 {
             continue;
         }
@@ -405,6 +413,7 @@ fn details(
             return None;
         }
         goals.push(Goal {
+            event_tick: None,
             path: None,
             scorer_uid: people.get(&u32at(ev, 0)?).map(|p| p.uid),
             minute: ev[6],
@@ -461,7 +470,7 @@ fn details(
     }
     let mut sides = sides.try_into().ok()?;
     crate::details::possession(&mut sides);
-    let shot_events = crate::events::read(b, &lineups, &sides, &mut goals);
+    let events = crate::events::read(b, &lineups, &sides, &mut goals);
     let lineup = std::mem::take(&mut lineups[us]);
     let preset_matches_opening = recorded_preset.as_ref().and_then(|preset| {
         let actual = lineup
@@ -478,7 +487,8 @@ fn details(
         )
     });
     Some(Fixture {
-        shot_events,
+        shot_events: events.shots,
+        chance_events: events.chances,
         preset_matches_opening,
         recorded_preset,
         id,
@@ -548,7 +558,7 @@ pub fn parse(
         let Some(index) = table.get(base..data - 13) else {
             continue;
         };
-        for row in index.chunks_exact(12).rev() {
+        for row in index.as_chunks::<12>().0.iter().rev() {
             let id = u32at(row, 0).unwrap();
             let start = data + u32at(row, 4).unwrap() as usize;
             let len = u32at(row, 8).unwrap() as usize;

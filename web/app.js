@@ -39,6 +39,7 @@ let observedHistory=[], observationModel=''
 let page='match', detail='numbers', focusPlayer='', query='', group='', order='ca', ascending=false
 let view=A.scope([],filters), notice='', previousMatch=null, showGoals=false
 let rosterContext=null, selectedRow=null, composing=false, deferred=null
+let seasonOrigin=null
 const trail=[]
 const compactWindow=matchMedia('(max-height:760px), (max-width:1000px)')
 const narrow=matchMedia('(max-width:680px)')
@@ -105,10 +106,16 @@ function rememberMatch(){
 }
 
 function receive(v){
+ if('season' in v)return Season.receive(v.season)
  if('training' in v)return Training.receive(v.training)
  if('youth' in v)return Youth.receive(v.youth)
  if('font_options' in v || 'font_saved' in v)return FontPicker.receive(v)
  if(Rematch.defer(v))return
+ // Keep a manual drill-down on its own file. Restore the latest live table on exit.
+ if(seasonOrigin?.live){
+  if('squad' in v){seasonOrigin.live=v;return}
+  if(v.trends){seasonOrigin.live.trends=v.trends;return}
+ }
  if(v.static){
   offline=true
   document.querySelector('[data-page=training]').hidden=true
@@ -135,8 +142,9 @@ function receive(v){
    if(active?.includes('data-jump') && $('olderGames'))$('olderGames').open=true
    $('table').scrollTop=offset[0];$('table').scrollLeft=offset[1];$('player').scrollTop=offset[2]
   }else if(page==='match')render()
+  else if(page==='season')Season.update()
   else if(page==='training')Training.update()
-  if(active && active!=='#query')focusControl(document.querySelector(active)||$('profileName')||$('query')||$('latest'))
+  if(page!=='season' && active && active!=='#query')focusControl(document.querySelector(active)||$('profileName')||$('query')||$('latest'))
  }else if(v.observed_history){
   observedHistory=v.observed_history
  }else if(v.trends){
@@ -145,7 +153,7 @@ function receive(v){
   if(page==='players')updateTrend()
  }else{
   statusData=v
-  Training.observe(v)
+  if(!seasonOrigin?.live)Training.observe(v)
  }
  status()
 }
@@ -154,9 +162,10 @@ function status(){
  const r=statusData,s=r?.sources,c=A.connection(r,offline)
  $('connection').classList.toggle('online',c.online)
  write($('status'),c.label)
- write($('source'),`${s?.save_status||'저장 기준'}   ${ts(save?.file_modified_unix_ms)}   ·   ${save?.players?.length??0}명 연결   ·   ${save?.history?games.length+'경기':'경기 분석 대기'}`)
+ const source=seasonOrigin?.live?'직접 선택 · '+save.source:page==='season'?Season.source():null
+ write($('source'),source||`${s?.save_status||'저장 기준'}   ${ts(save?.file_modified_unix_ms)}   ·   ${save?.players?.length??0}명 연결   ·   ${save?.history?games.length+'경기':'경기 분석 대기'}`)
  write($('timing'),offline?'오프라인 분석':`${c.board}   ·   화면 확인 ${ts(r?.last_success_unix_ms)}`)
- const warnings=[notice,s?.html_warning,r?.history_error,save?.history?.warning, c.stale?'화면 갱신이 지연되고 있습니다. 마지막 관측값을 표시합니다.':'',s?.save_status?.includes('보류')?s.save_status:null].filter(Boolean)
+ const warnings=[...(source?[]:[notice,s?.html_warning,r?.history_error,save?.history?.warning,s?.save_status?.includes('보류')?s.save_status:null]), c.stale?'화면 갱신이 지연되고 있습니다. 마지막 관측값을 표시합니다.':''].filter(Boolean)
  const hideWarning=warnings.length===0
  if($('warning').hidden!==hideWarning)$('warning').hidden=hideWarning
  write($('warning'),warnings.join('   ·   '))
@@ -170,6 +179,7 @@ function render(){
  document.querySelectorAll('[data-page]').forEach(b=>b.setAttribute('aria-current',b.dataset.page===page?'page':'false'))
  $('page').className=page
  if(page==='match')matches()
+ if(page==='season')Season.open()
  if(page==='players')players()
  if(page==='training')Training.open()
  if(page==='live')live()
@@ -240,6 +250,7 @@ function matches(){
  const competitions=[...new Set(games.map(f=>f.competition))]
  const options=(items,value)=>items.map(([id,label])=>`<option value="${esc(id)}" ${id===value?'selected':''}>${esc(label)}</option>`).join('')
  $('page').innerHTML=`<aside class="games"><div class="tools">
+ ${seasonOrigin?'<button id="backSeason">← 시즌 결산으로 돌아가기</button>':''}
  ${trail.length?`<button id="backCompare">${arrow}비교하던 경기로 돌아가기</button>`:''}
  <div class="list-title"><h1>경기 기록 <span>${save?.history?list.length:'확인 중'}</span></h1>
  <button id="latest" ${list.length?'':'disabled'}></button></div>
@@ -425,6 +436,9 @@ function formationPitch(shape,title,side){
 }
 function tactics(f,side=f.us,chosen=-1){
  const t=f.formations?.[side]
+ const method=SeasonAnalysis.playMode(f)
+ const report=side===f.us&&!offline?SeasonAnalysis.segments(f,'','',method==='instant'?'regular':''):null
+ const timed=report?.rows.length>0
  const {rows,valid,unassigned}=A.phases(f,side)
  const before=t?.opening,after=t?.closing
  const buttons=f.sides.map((s,i)=>`<button id="shapeSide${i}" data-side="${i}" aria-pressed="${side===i}">${esc(s.name)} <small>${i?'원정':'홈'}${i===f.us?' · 내 팀':''}</small></button>`).join('')
@@ -448,7 +462,10 @@ function tactics(f,side=f.us,chosen=-1){
   ${x.tactic?`<small class="preset">${esc(x.tactic)}</small>`:''}`
   return i?`<button class="phase" id="phase${i}" data-phase="${i}" aria-pressed="${chosen===i}">${cell}</button>`:`<div class="phase">${cell}</div>`
  }).join('')
- const summary=!after?'마지막 배치는 확인할 수 없습니다. 인원수나 위치 기록이 불완전합니다.'
+ const summary=report?.cut?`${report.cut.at} ${report.cut.reason} 전까지 전술별로 집계합니다.`
+  :t?.no_orders?'전술 전환 기록이 없어 중간에 사용한 전술을 확인할 수 없습니다.'
+  :timed&&!valid?'포메이션을 유지한 전술 변경도 아래 사용 구간에 표시합니다.'
+  :!after?'마지막 배치는 확인할 수 없습니다. 인원수나 위치 기록이 불완전합니다.'
   :valid?'변경 시각은 추정치입니다. 변경 전후 1분 이내의 득점은 구간에서 제외합니다.'
   :rows.length>1?'변경 시각이나 마지막 배치를 대조할 수 없어 구간별 득실을 보류했습니다.'
   :before.name!==after.name||before.roles.join()!==after.roles.join()?'선발과 마지막 배치가 다릅니다. 변경 시점은 저장 기록에서 확인되지 않습니다.'
@@ -456,11 +473,13 @@ function tactics(f,side=f.us,chosen=-1){
  $('sheet').innerHTML=`${switcher}<div class="tactics-body" data-shape-side="${side}" data-stage="${chosen}">
  <div>${fields}${current?'<button id="showClosing">마지막 배치 보기</button>':''}</div>
  <section class="phase-list ${valid?'verified':''}">
- <h3>전술 변화 <small>세이브 기준</small></h3>
+ <h3>포메이션 변화 <small>${side===f.us?SeasonAnalysis.playLabels[method]:'세이브 기준'}</small></h3>
  <div class="phase phase-head"><span>${valid?'구간':'시점'}</span><span>포메이션</span>${valid?'<span>골 · 홈 – 원정</span>':''}</div>
  ${timeline}${goalSummary}<p class="muted">${summary}</p>
+ ${timed?'':(t.preset_candidates||[]).map(c=>`<p class="muted">배치 유지 · 전술명 기록 · ${c.minute==null?'시각 미확인':c.minute+(c.added?'+'+c.added:'')+'분'} · ${esc(c.tactic)}</p>`).join('')}
  ${rows.length>1?'<p class="hint-link">변경 행을 누르면 해당 시점의 배치를 볼 수 있습니다.</p>':''}</section></div>
- <p class="muted">골키퍼를 제외하고 수비 · 윙백/수비형 미드필더 · 중원 · 공격형 미드필더 · 공격 순으로 셉니다. 전술 이름과 숫자가 다를 수 있습니다. 구간 슈팅과 점유율은 실시간 탭의 관측 기록에서 확인하세요.</p>
+ ${report?(timed?(report.regular?'<h3>선발별 정규시간</h3>':'<h3>전술 사용 구간</h3>'):'')+Season.intervalTable(report):''}
+ <p class="muted">골키퍼를 제외하고 수비 · 윙백/수비형 미드필더 · 중원 · 공격형 미드필더 · 공격 순으로 셉니다. 전술 이름과 숫자가 다를 수 있습니다. 구간 점유율은 실시간 탭의 관측 기록에서 확인하세요.</p>
  ${side===f.us?`<details data-metric="positions" class="position-log"><summary>선수별 위치와 교체 기록</summary>
  ${f.lineup.filter(a=>a.played).map(a=>`<div class="line"><button data-player="${A.playerKey(a.uid)}">${esc(a.name)}</button><b>${roles(a)}</b></div>`).join('')}</details>`:''}`
 }
@@ -759,6 +778,40 @@ function restoreRoster(){
   $('group').value=group
  }
 }
+function useTable(table){
+ save=table.save
+ squad=table.squad
+ games=save?.history?.matches||[]
+ trends=table.trends||{}
+ logos=table.logos||{}
+}
+function openSeasonMatch(f,table){
+ const live=table?{save,squad,trends,logos}:null
+ seasonOrigin={live,filters:{...filters},pinned:view.pinned,previousMatch,detail,trail:trail.splice(0),focusPlayer}
+ if(table)useTable(table)
+ filters.league=f.competition
+ filters.venue=''
+ previousMatch=null
+ detail='numbers'
+ setScope(A.key(f))
+ navigate('match')
+ focusControl($('backSeason'))
+}
+function leaveSeasonMatch(){
+ const from=seasonOrigin
+ seasonOrigin=null
+ if(from.live){
+  useTable(from.live)
+  Training.observe(null)
+ }
+ Object.assign(filters,from.filters)
+ if(!games.some(g=>g.competition===filters.league))filters.league=''
+ trail.splice(0,trail.length,...from.trail)
+ previousMatch=from.previousMatch
+ detail=from.detail
+ focusPlayer=from.focusPlayer
+ setScope(from.pinned)
+}
 function navigate(next){
  Rematch.close(false)
  if(page==='match')rememberMatch()
@@ -767,6 +820,7 @@ function navigate(next){
   // Resume following only if the match is still the newest one.
   if(!previousMatch?.pinned && view.fixture===view.list[0])view.pinned=null
  }
+ if(seasonOrigin && !['match','players'].includes(next))leaveSeasonMatch()
  if(next!=='players'){tableRows=[];selectedRow=null}
  page=next
  render()
@@ -843,9 +897,11 @@ function chooseGame(b){
  status()
 }
 document.addEventListener('click',e=>{
- const b=e.target.closest('button,tr[data-select]')
+ const b=e.target.closest('button,tr[data-select]')||e.target.closest('tr[data-group-row]')?.querySelector('button:enabled')
  if(!b)return
  const d=b.dataset
+ if(b.id==='backSeason')return navigate('season')
+ if(d.season)return Season.click(b)
  if(d.tr)return Training.click(b)
  if(d.page)return navigate(d.page)
  if(b.id==='openYouth')return Youth.open()
@@ -935,6 +991,7 @@ document.addEventListener('keydown',e=>{
   if(Rematch.close(true)||GoalReplay.close(true)){e.preventDefault();return}
   if(page==='players' && rosterContext && e.target.id!=='query')backToMatch()
   else if(page==='match' && trail.length && e.target.tagName!=='SELECT')backCompare()
+  else if(page==='match' && seasonOrigin && e.target.tagName!=='SELECT')navigate('season')
  }
  const b=e.target
  if(!b.matches('.game'))return
@@ -948,6 +1005,7 @@ document.addEventListener('keydown',e=>{
 })
 document.addEventListener('change',e=>{
  const id=e.target.id
+ if(page==='season' && e.target.closest('#page'))return Season.change(e.target)
  if(page==='training'&&id.startsWith('tr'))return Training.change(e.target)
  if(['league','venue','limit'].includes(id)){
   Rematch.close(false)

@@ -13,6 +13,377 @@ const sequence = n => Array.from({length:n},(_,i) => fixture(n-i,i%2))
 const metric = (view,id) => A.compare(view,A.metrics.find(m=>m.id===id))
 const ids = rows => rows.map(r=>r.id)
 
+const S=require('../web/season.js')
+
+function timedFixture(){
+  const f=fixture(1,1)
+  f.preset_matches_opening=true
+  f.recorded_preset={name:'Basic'}
+  f.formations=[{},{
+    clock:{half_tick:11280,restart_tick:11338,end_tick:22138},
+    changes:[{tactic:'Basic',tick:14938,minute:61,shape:{name:'3-4-1-2'}}],reconciled:true,
+    preset_candidates:[{tactic:'Wide',tick:2400,minute:11},{tactic:'Wide',tick:2500,minute:11},
+      {tactic:'Press',tick:11280,minute:46}]
+  }]
+  f.sides[0].detail={shots_by_period:[1,0,0,0],clear_cut_chances:0}
+  f.sides[1].detail={shots_by_period:[2,1,0,0],clear_cut_chances:2}
+  f.sides[0].shots=1
+  f.sides[1].shots=3
+  f.shot_events=[
+    {side:1,tick:2399,minute_zero_based:9,second:59},
+    {side:1,tick:2400,minute_zero_based:10,second:0},
+    {side:0,tick:11279,minute_zero_based:46,second:59},
+    {side:1,tick:11338,minute_zero_based:45,second:0}
+  ]
+  f.goals=[{side:0,minute:10,event_tick:2398},{side:1,minute:11,event_tick:2400},
+    {side:0,minute:46,event_tick:11344,kind:1}]
+  f.chance_events=[{side:1,tick:2400},{side:1,tick:15111}]
+  return f
+}
+test('Away team, exact boundaries, first-half stoppage and half-time switch use raw ticks',()=>{
+  const f=timedFixture()
+  const {rows}=S.segments(f)
+  assert.deepEqual(rows.map(r=>[r.key,r.from,r.ticks/240,r.gf,r.ga,r.shots,r.allowed,r.chances]),[
+    ['Basic','00:00',10,0,1,1,0,0],
+    ['Wide','10:00',37,1,0,1,1,1],
+    ['Press','하프타임',15,0,1,1,0,0],
+    ['Basic','60:00',30,0,0,0,0,1]
+  ])
+  assert.deepEqual(S.first30(f).before.map(c=>c.tactic),['Wide'])
+  assert.equal(S.first30(f).next.tactic,'Press')
+  assert.equal(S.first30(f).next.at,'하프타임')
+})
+
+test('Score filters count the scoring play in its prior state and conserve playing time',()=>{
+  const f=timedFixture()
+  f.goals.reverse()
+  const get=state=>S.segments(f,state).rows
+  assert.deepEqual(get('').map(r=>r.score),['0–0','0–1','1–1','1–2'])
+  assert.deepEqual(get('nil').map(r=>[r.key,r.ticks,r.ga]),[['Basic',2399,1]])
+  const level=get('level'),trailing=get('behind'),leading=get('lead')
+  assert.equal(leading.length,0)
+  assert.deepEqual(trailing.map(r=>[r.key,r.shots,r.chances,r.gf]),[
+    ['Basic',1,0,0],['Wide',1,1,1],['Press',0,0,0],['Basic',0,1,0]
+  ])
+  for(const key of ['ticks','gf','ga','shots','allowed','chances','conceded']){
+    const sum=rows=>rows.reduce((n,r)=>n+r[key],0)
+    assert.equal(sum(get('')),sum(level)+sum(leading)+sum(trailing),key)
+  }
+  const empty=S.byTactic([f],'lead')
+  assert.equal(empty.matches,0)
+  assert.equal(empty.excluded.size,0)
+  assert.equal(empty.groups.length,0)
+})
+
+test('Opening and switched spells partition time even when the same tactic returns at a different score',()=>{
+  const f=timedFixture()
+  const get=(scope,situation='')=>S.segments(f,situation,scope).rows
+  assert.deepEqual(get('opening').map(r=>r.key),['Basic'])
+  assert.deepEqual(get('switched').map(r=>r.key),['Wide','Press','Basic'])
+  assert.deepEqual(get('opening','behind').map(r=>r.ticks),[1])
+  assert.deepEqual(get('switched','behind').map(r=>r.key),['Wide','Press','Basic'])
+  const basic=S.byTactic([f],'','switched').groups.find(g=>g.key==='Basic')
+  assert.equal(basic.minutes,30)
+  assert.equal(basic.per90.chances,3)
+  assert.equal(basic.total.shots,0)
+  f.formations[1].changes=[]
+  f.formations[1].preset_candidates=[{tactic:'Basic',tick:2400}]
+  const noSwitch=S.byTactic([f],'','switched')
+  assert.equal(noSwitch.matches,0)
+  assert.equal(noSwitch.excluded.size,0)
+  assert.deepEqual(get('opening','level'),get('','level'))
+})
+
+test('Lead changes within one tactic do not create spurious tactical switches',()=>{
+  const f=timedFixture()
+  f.formations[1].changes=[]
+  f.formations[1].preset_candidates=[]
+  f.goals=[{side:1,event_tick:2400},{side:0,event_tick:11279},{side:0,event_tick:11338}]
+  const all=S.segments(f)
+  assert.equal(all.rows.length,1)
+  assert.deepEqual(all.orders,[])
+  const level=S.segments(f,'level')
+  assert.deepEqual(level.rows.map(r=>[r.score,r.ticks,r.gf,r.ga]),[['0–0',2401,1,0],['1–1',1,0,1]])
+  const lead=S.byTactic([f],'lead').groups[0]
+  assert.equal(lead.ticks,11279-2400)
+  assert.equal(lead.total.allowed,1)
+  assert.equal(lead.total.gf,0)
+  assert.equal(lead.total.ga,1)
+  assert.equal(lead.total.chances,0)
+  f.shot_events.pop()
+  assert.equal(S.byTactic([f],'nil').groups.length,0)
+  delete f.formations[1].clock
+  f.formations[1].missing_period_records=true
+  assert.equal(S.segments(f).reason,'전후반 종료 기록 미확인')
+})
+
+test('Repeated spells count once per match and rates use combined playing time',()=>{
+  const a=timedFixture(),b=timedFixture()
+  b.id=2
+  b.formations[1].changes=[]
+  b.formations[1].preset_candidates=[]
+  b.formations[1].reconciled=false
+  const {groups,matches,excluded}=S.byTactic([a,b,fixture(3)])
+  assert.equal(matches,2)
+  assert.equal(excluded.size,1)
+  const basic=groups[0]
+  assert.deepEqual(ids(basic.list),[1,2])
+  assert.equal(basic.count,3)
+  assert.equal(basic.minutes,132)
+  assert.deepEqual(basic.total,{gf:1,ga:3,shots:4,allowed:1,chances:3,conceded:0})
+  assert.equal(basic.per90.shots,360/132)
+})
+
+test('Ambiguous clocks, orders or partial event sets cannot pad the sample',()=>{
+  for(const breakData of [
+    f=>delete f.formations[1].clock,
+    f=>f.preset_matches_opening=false,
+    f=>f.formations[1].reconciled=false,
+    f=>f.formations[1].clock.end_tick+=7200,
+    f=>f.formations[1].changes[0].tick=2400,
+    f=>f.formations[1].changes[0].tactic=null,
+    f=>f.goals[0].event_tick=null,
+    f=>f.shot_events[0].second=58,
+    f=>f.sides[1].detail.shots_by_period=[1,2,0,0],
+    f=>f.chance_events.pop(),
+    f=>f.chance_events[0].tick=11302,
+    f=>f.chance_events[0].tick=22138
+  ]){
+    const f=timedFixture()
+    breakData(f)
+    assert.equal(S.byTactic([f]).groups.length,0,String(breakData))
+  }
+})
+test('Partial timelines stop before an unlabelled change or a verified departure',()=>{
+  for(const reason of ['dismissal','unreplaced','unnamed']){
+    const f=timedFixture(),t=f.formations[1]
+    t.cut={tick:2400,reason}
+    if(reason==='unnamed')t.changes.unshift({tick:2400,tactic:null})
+    else t.reconciled=false
+    const r=S.segments(f),a=S.byTactic([f])
+    assert.deepEqual(r.rows.map(x=>[x.key,x.ticks,x.gf,x.ga,x.shots,x.chances]),[['Basic',2400,0,1,1,0]])
+    assert.equal(r.cut.at,'10:00')
+    assert.equal(r.unassigned.length,1)
+    assert.equal(r.unassigned[0].gf,1)
+    assert.equal(r.unassigned[0].chances,2)
+    assert.equal(r.orders.length,0)
+    assert.equal(a.partial,1)
+    assert.equal(a.unassigned,19680)
+    assert.equal(a.groups.length,1)
+    assert.equal(a.groups[0].minutes,10)
+    assert.equal(S.byTactic([f],'','switched').matches,0)
+    f.chance_events.pop()
+    assert.equal(S.byTactic([f]).matches,0)
+  }
+})
+
+function compactFixture(){
+  const f=timedFixture()
+  f.formations[1]={missing_period_records:true,no_orders:{same_slots:true,interval_sub_tick:11258}}
+  f.goals[0].event_tick=11279
+  f.goals[2].event_tick=22138
+  f.shot_events.push({side:0,tick:22140,minute_zero_based:90,second:0})
+  f.sides[0].shots++
+  f.sides[0].detail.shots_by_period[1]++
+  return f
+}
+test('Play method requires evidence from our own side, independent of switches and coverage',()=>{
+  const direct=timedFixture(),instant=compactFixture(),other=fixture(3)
+  direct.formations[1].changes=[]
+  direct.formations[1].preset_candidates=[]
+  direct.formations[1].cut={tick:7000,reason:'dismissal'}
+  other.formations=[{missing_period_records:true},instant.formations[1]]
+  assert.deepEqual([direct,instant,other].map(S.playMode),['direct','instant','unknown'])
+  const games=[direct,instant,other]
+  const subsets=Object.keys(S.playLabels).map(method=>S.filtered(games,{method}))
+  assert.deepEqual(subsets,[[direct],[instant],[other]])
+  assert.deepEqual(S.filtered(games,{method:'instant',venue:'0'}),[])
+  assert.deepEqual(S.filtered(games,{method:'direct',venue:'1',tactic:'t:Basic'}),[direct])
+  assert.equal(S.byTactic(games).partial,1)
+  other.formations[0]={play_mode_hint:'direct'}
+  assert.equal(S.playMode(other),'direct')
+  assert.equal(S.byTactic([other]).matches,0)
+  instant.formations[1].clock=direct.formations[1].clock
+  assert.equal(S.playMode(instant),'unknown')
+  assert.equal(S.byTactic([instant],'','','regular').matches,0)
+})
+test('Regular time separates the same opening preset by method without duplicate matches',()=>{
+  const a=timedFixture(),b=compactFixture()
+  b.id=2
+  const {groups,matches}=S.byTactic([a,b],'','','regular')
+  assert.equal(matches,2)
+  assert.deepEqual(groups.map(g=>[g.tactic,g.method,g.minutes,ids(g.list),g.total.ga]),[
+   ['Basic','direct',90,[1],2],['Basic','instant',90,[2],0]
+  ])
+  assert.notEqual(groups[0].key,groups[1].key)
+  assert.equal(S.byTactic([a,b],'','','missing').matches,1)
+})
+test('Unnamed mentality adjustments stay with the active preset, different instructions stop attribution',()=>{
+  const f=timedFixture(),t=f.formations[1]
+  const settings={team_bits:[5,95],mentality_code:6,setting_14_code:2}
+  Object.assign(f.recorded_preset,settings)
+  t.team_orders=[{...settings,tick:1000,named:false,mentality_code:7},
+    {...settings,tick:2500,named:true,team_bits:[3,6]},
+    {...settings,tick:3000,named:false,team_bits:[3,6],setting_14_code:1}]
+  const report=S.segments(f)
+  assert.equal(report.cut,null)
+  assert.equal(report.orders.length,3)
+  assert.deepEqual(report.adjustments.map(e=>[e.at,e.changed,e.from,e.to,e.setting]),[
+   ['04:10',false,6,7,false],['12:30',false,6,6,true]
+  ])
+  t.team_orders[2].team_bits=[5,95] // Even an exact match to the opener is not a name.
+  const adjusted=S.segments(f)
+  assert.equal(adjusted.cut.at,'12:30')
+  assert.deepEqual(adjusted.rows.map(r=>[r.key,r.stop]),[['Basic',2400],['Wide',3000]])
+  assert.equal(S.byTactic([f]).partial,1)
+  assert.equal(S.byTactic([f],'','','regular').groups[0].minutes,90)
+  t.cut={tick:2600,reason:'unreplaced'}
+  assert.equal(S.segments(f).cut.reason,'교체 없는 이탈')
+})
+test('A missing order stream can only contribute to the separate regular-time baseline',()=>{
+  const f=compactFixture()
+  assert.equal(S.byTactic([f]).matches,0)
+  const regular=state=>S.segments(f,state,'','regular')
+  const {rows}=regular()
+  assert.deepEqual(rows.map(r=>[r.from,r.to,r.score,r.gf,r.ga,r.shots,r.allowed]),[
+    ['00:00','45:00','0–0',1,0,2,0],['45:00','90:00','1–1',0,0,1,0]
+  ])
+  assert.equal(regular('level').rows.at(-1).ticks,10800)
+  assert.equal(regular('lead').rows.length,1)
+  assert.equal(S.byTactic([f],'','','regular').groups[0].minutes,90)
+  f.formations[1].no_orders.interval_sub_tick=null
+  assert.equal(regular().rows.length,0)
+  f.shot_events.at(-1).tick++ // Now both extremal sub-second offsets exist.
+  assert.equal(regular().rows.length,2)
+  f.sides[0].detail.shots_by_period=[0,2,0,0]
+  assert.equal(regular().rows.length,0)
+})
+test('Extra time, bad period totals and incomplete events cannot bias the opening reference',()=>{
+  const f=compactFixture()
+  f.shot_events.push({side:0,tick:24120,minute_zero_based:97,second:30})
+  f.sides[0].shots++
+  f.sides[0].detail.shots_by_period[2]++
+  const report=()=>S.byTactic([f],'','','regular')
+  assert.equal(report().groups[0].total.allowed,0)
+  for(const mutate of [
+    x=>x.shot_events[3].second++,
+    x=>x.shot_events.at(-1).tick=21880,
+    x=>x.sides[0].detail.shots_by_period[2]++,
+    x=>x.preset_matches_opening=false,
+    x=>x.goals.pop(),
+    x=>x.chance_events.pop(),
+    x=>x.formations[1].no_orders.interval_sub_tick+=5
+  ]){
+    const x=structuredClone(f)
+    mutate(x)
+    assert.equal(S.byTactic([x],'','','regular').matches,0,String(mutate))
+  }
+})
+test('Season boundaries, away-side totals, target pace and missing fields',()=>{
+  assert.equal(S.yearOf('2024-06-30'),2023)
+  assert.equal(S.yearOf('2024-07-01'),2024)
+  assert.equal(S.yearOf('2024-01-01',1),2024)
+  const games=sequence(3)
+  A.team(games[1]).score=5
+  A.team(games[2]).score=4
+  A.team(games[1]).on_target=null
+  const stats=S.summarize(games)
+  assert.equal(stats.n,3)
+  assert.deepEqual([stats.win,stats.draw,stats.loss],[2,0,1])
+  assert.deepEqual([stats.goals,stats.against,stats.shots],[10,6,24])
+  assert.equal(stats.accuracy,null)
+  assert.equal(stats.conversion,1000/24)
+  assert.equal(stats.chances,null)
+  assert.deepEqual(S.group(games,S.band).map(g=>g.key),['0~2골','5골 이상','3~4골'])
+  const target=S.pace(stats,20,4)
+  assert.equal(target.gap,-5)
+  assert.equal(target.required,10)
+  assert.equal(target.expected,40/3)
+  assert.equal(S.pace(stats,8,4).required,0)
+  assert.equal(S.pace(stats,20,3).required,null)
+  assert.equal(S.pace(stats,20,2),null)
+  assert.equal(S.pace(stats,20,4,true).expected,null)
+  assert.equal(S.pace(stats,20,4,true).required,null)
+  assert.equal(S.summarize([]).goals,null)
+})
+
+test('Season version and preset matching are distinct from shape and actual usage',()=>{
+  const games=sequence(4)
+  games.forEach((f,i)=>{
+    f.tactics=['Example mk2.'+[1,10,1,1][i]+' Basic']
+    f.formations=[]
+    f.formations[1-f.us]={opening:{name:'4-4-2'}}
+  })
+  games[2].recorded_preset={name:'Example mk2.1 Alt'}
+  games[3].preset_matches_opening=false
+  assert.equal(S.shape(games[1]),'4-4-2')
+  assert.deepEqual(ids(S.filtered(games,{tactic:'v:mk2.1'})),[4,2])
+  assert.deepEqual(ids(S.filtered(games,{tactic:'t:Example mk2.1 Basic'})),[4])
+  assert.deepEqual(ids(S.filtered(games,{tactic:'v:mk2.1',venue:'1'})),[])
+  assert.equal(S.preset(games[3]),'미확인')
+})
+
+test('First 30 minutes use the two FM clocks and never infer a draw from missing events',()=>{
+  const f=fixture(3,1)
+  f.goals=[{minute:30,side:0},{minute:31,side:1},{minute:64,side:0}]
+  f.lineup=[{started:true,uid:12,starting_role:'ST',name:'Test'}]
+  f.shot_events=f.sides.flatMap((s,side)=>Array.from({length:s.shots},(_,i)=>
+    ({uid:12,side,minute_zero_based:i+28})))
+  f.formations=[null,{reconciled:true,changes:[{minute:30},{minute:31}]}]
+  const early=S.first30(f)
+  assert.deepEqual([early.gf,early.ga,early.shots,early.allowed],[0,1,2,2])
+  assert.equal(early.attackers[0].shots,2)
+  assert.equal(early.before.length,1)
+  assert.equal(early.next.minute,31)
+  assert.equal(S.review([f],{blank:true}).length,1)
+  f.goals[1].minute=30
+  assert.equal(S.review([f],{blank:true}).length,0)
+  f.goals=[]
+  f.shot_events.pop()
+  assert.equal(S.first30(f).shots,null)
+  assert.equal(S.first30(f).gf,null)
+  assert.equal(S.review([f],{blank:true}).length,0)
+})
+
+test('Player comparisons distinguish unused substitutes, absences and missing rosters by UID',()=>{
+  const f=fixture(1)
+  assert.equal(S.participation(f,2),'미확인')
+  f.lineup=Array.from({length:13},(_,i)=>({name:'Same',uid:i+1,started:i<11,played:i<12}))
+  assert.equal(S.participation(f,1),'선발')
+  assert.equal(S.participation(f,12),'교체 출전')
+  assert.equal(S.participation(f,13),'미출전')
+  assert.equal(S.participation(f,14),'미출전')
+  assert.equal(S.pair(f,1,12),'둘 다 출전')
+  assert.equal(S.pair(f,13,14),'둘 다 미출전')
+  f.lineup.push(f.lineup[0])
+  assert.equal(S.participation(f,1),'미확인')
+  assert.equal(S.pair(f,1,12),'미확인')
+})
+
+test('Role cohorts use only matched opening positions and keep multiple starters together',()=>{
+  const f=fixture(2)
+  f.lineup=Array.from({length:11},(_,i)=>({uid:i+1,name:'P'+i,started:true,played:true,starting_slot:'P'+i}))
+  f.recorded_preset={positions:f.lineup.map((p,i)=>({position:p.starting_slot,role_hint:i>8?'AF':'X'}))}
+  assert.equal(S.byRole([f],'AF')[0].key,'배정 미확인')
+  f.preset_matches_opening=true
+  assert.equal(S.byRole([f],'AF')[0].label,'P9 + P10')
+  assert.equal(S.byRole([f],'AF')[0].stats.n,1)
+  f.recorded_preset.positions[9].role_hint='DLF'
+  assert.equal(S.byRole([f],'DLF')[0].label,'P9')
+  f.lineup[0].starting_slot='P1'
+  assert.deepEqual(S.starters(f),[])
+})
+
+test('Shot volume and conversion use a fixed competition baseline and separate zero attempts',()=>{
+  const f=fixture(2)
+  assert.equal(S.attack(f,{spg:9,conversion:13}),'슈팅·전환율 모두 낮음')
+  assert.equal(S.attack(f,{spg:8,conversion:13}),'전환율만 낮음')
+  assert.equal(S.attack(f,{spg:9,conversion:12}),'슈팅만 적음')
+  assert.equal(S.attack(f,{spg:8,conversion:12.5}),'두 지표 평균 이상')
+  f.sides[0].shots=0
+  assert.equal(S.attack(f,{spg:8,conversion:13}),'슈팅 없음')
+})
+
 for (const count of [0,1,5,10,11]) {
   test(`Bounded windows with ${count} available games`, () => {
     const games=sequence(count)

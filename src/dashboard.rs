@@ -23,6 +23,9 @@ fn document() -> String {
     include_str!("../web/index.html")
         .replace("/*STYLE*/", include_str!("../web/style.css"))
         .replace("/*ANALYSIS*/", include_str!("../web/analysis.js"))
+        .replace("/*SEASON*/", include_str!("../web/season.js"))
+        .replace("/*SEASON_VIEW*/", include_str!("../web/season-view.js"))
+        .replace("/*SEASON_STYLE*/", include_str!("../web/season.css"))
         .replace("/*FONTS*/", include_str!("../web/fonts.js"))
         .replace("/*YOUTH*/", include_str!("../web/youth.js"))
         .replace("/*TRAINING_STYLE*/", include_str!("../web/training.css"))
@@ -59,10 +62,29 @@ pub fn export(dir: &Path) -> Result<()> {
         {
             for game in matches.iter_mut().filter_map(|g| g.as_object_mut()) {
                 game.remove("recorded_preset");
+                if let Some(sides) = game.get_mut("formations").and_then(|v| v.as_array_mut()) {
+                    for side in sides.iter_mut().filter_map(|v| v.as_object_mut()) {
+                        side.remove("preset_candidates");
+                        side.remove("team_orders");
+                        side.remove("no_orders");
+                        side.remove("cut");
+                        side.remove("clock");
+                        side.remove("missing_period_records");
+                        if let Some(changes) =
+                            side.get_mut("changes").and_then(|v| v.as_array_mut())
+                        {
+                            for change in changes.iter_mut().filter_map(|v| v.as_object_mut()) {
+                                change.remove("tick");
+                            }
+                        }
+                    }
+                }
                 game.remove("shot_events");
+                game.remove("chance_events");
                 if let Some(goals) = game.get_mut("goals").and_then(|v| v.as_array_mut()) {
                     for goal in goals.iter_mut().filter_map(|g| g.as_object_mut()) {
                         goal.remove("path");
+                        goal.remove("event_tick");
                         goal.remove("scorer_uid");
                     }
                 }
@@ -172,6 +194,7 @@ fn send(web: &ICoreWebView2, data: &impl serde::Serialize) -> Result<()> {
 enum Request {
     Youth(youth::Request),
     Training(training_view::Request),
+    Season(crate::analysis::Request),
 }
 
 // The embedded page can send a font choice or a typed request.
@@ -204,15 +227,17 @@ fn settings_bridge(
             }
             let json = webview2_com::take_pwstr(payload);
             if let Ok(request) = serde_json::from_str::<Request>(&json) {
-                let channel = match &request {
-                    Request::Youth(_) => "youth",
-                    Request::Training(_) => "training",
+                let (channel, id) = match &request {
+                    Request::Youth(_) => ("youth", None),
+                    Request::Training(_) => ("training", None),
+                    Request::Season(r) => ("season", Some(r.id())),
                 };
                 if requests.try_send(Some(request)).is_err() {
-                    let _ = send(
-                        &sender,
-                        &serde_json::json!({(channel):{"error":"작업이 진행 중입니다. 잠시 후 다시 시도하세요."}}),
-                    );
+                    let mut reply = serde_json::json!({"error":"작업이 진행 중입니다. 잠시 후 다시 시도하세요."});
+                    if let Some(id) = id {
+                        reply["id"] = serde_json::json!(id);
+                    }
+                    let _ = send(&sender, &serde_json::json!({(channel):reply}));
                 }
                 return Ok(());
             }
@@ -327,6 +352,9 @@ pub fn show(rx: &Receiver<Update>, dir: &Path) -> Result<()> {
                     Request::Training(request) => {
                         serde_json::json!({"training":request.handle(&data_dir)})
                     }
+                    Request::Season(request) => {
+                        serde_json::json!({"season":request.handle(&data_dir)})
+                    }
                 };
                 if results.send(result).is_err() {
                     break;
@@ -387,6 +415,8 @@ mod tests {
         for request in [
             serde_json::json!({"youth":"preview"}),
             serde_json::json!({"training":"list"}),
+            serde_json::json!({"season":"list","id":1}),
+            serde_json::json!({"season":"preview","file":"테스트.fm","id":2}),
             serde_json::json!({"training":"preview","file":"테스트.fm","id":2}),
             serde_json::json!({"training":"store","scope":"1/테스트.fm",
                 "prefs":{"labels":{"203":"훈련"},"notes":[],"references":{},"exceptions":{}}}),
@@ -394,6 +424,10 @@ mod tests {
             assert!(serde_json::from_str::<Request>(&request.to_string()).is_ok());
         }
         assert!(serde_json::from_str::<Request>(r#"{"training":"list","path":"x"}"#).is_err());
+        assert!(
+            serde_json::from_str::<Request>(r#"{"season":"preview","file":"x","id":1,"path":"x"}"#)
+                .is_err()
+        );
     }
 
     #[test]
@@ -437,6 +471,9 @@ mod tests {
         }
         std::fs::remove_dir(dir)?;
         assert!(html.contains(include_str!("../web/analysis.js")));
+        assert!(html.contains(include_str!("../web/season.js")));
+        assert!(html.contains(include_str!("../web/season-view.js")));
+        assert!(html.contains(include_str!("../web/season.css")));
         assert!(html.contains(include_str!("../web/fonts.js")));
         assert!(html.contains(include_str!("../web/training.js")));
         assert!(html.contains(include_str!("../web/training.css")));
