@@ -142,6 +142,49 @@ test('A shirt must have a connected, unobstructed blue or goalkeeper-green chest
  }
 })
 
+test('Shoulders and sleeves stop at the jersey edge even where the crowd matches its hue',()=>{
+ const n=621
+ for(const keeper of [false,true]){
+  const pixels=new Uint8Array(n*n*4)
+  const expected=new Uint8Array(n*n)
+  const fabric=keeper?[9,132,90,255]:[20,74,195,255]
+  const crowd=keeper?[33,89,65,255]:[33,59,133,255]
+  const center=keeper?290:325
+  const shoulder=x=>324+Math.floor(Math.abs(x-center)*.32)
+  const sleeve=y=>248+Math.floor((y-405)*.25)
+  for(let y=0;y<n;y++)for(let x=0;x<n;x++){
+   const dx=Math.abs(x-center)
+   const inside=y>=shoulder(x)&&dx<=sleeve(y)&&(dx>90||y>=390)
+   // A patch touches one shoulder. The other side stays blue/green to the frame.
+   const backdrop=dx>153&&y>=305&&(x>center||y<540)
+   expected[y*n+x]=inside
+   pixels.set(inside?fabric:backdrop?crowd:[120,120,120,255],4*(y*n+x))
+  }
+  const {shirt,low}=shirtRegion(pixels,keeper)
+  assert.ok(Math.abs(low-390)<=2)
+  assert.equal(shirt.findIndex((v,i)=>v!==expected[i]),-1,'first misclassified pixel')
+ }
+})
+
+test('A fold does not cut off a cropped sleeve and the opposite sleeve can taper in',()=>{
+ const n=621,pixels=new Uint8Array(n*n*4)
+ const right=y=>570-Math.floor(Math.abs(y-510)*.2)
+ for(let y=255;y<n;y++)for(let x=0;x<n;x++){
+  const top=330+Math.floor(Math.abs(x-310)*.3)
+  const inside=y>=top&&x<=right(y)&&(Math.abs(x-310)>90||y>=390)
+  const backdrop=x>450||x<150
+  const fold=Math.abs(y-(top+35))<2
+  const blue=fold?[77,121,244,255]:[20,74,195,255]
+  pixels.set(inside?blue:backdrop?[35,64,136,255]:[122,122,122,255],4*(y*n+x))
+ }
+ const {shirt}=shirtRegion(pixels,false)
+ for(let y=430;y<n;y++){
+  assert.equal(shirt[y*n],1,'cropped sleeve')
+  assert.equal(shirt[y*n+right(y)-2],1,'inside sleeve')
+  assert.equal(shirt[y*n+right(y)+2],0,'outside sleeve')
+ }
+})
+
 function signing(t){
  const env=setup(t),{root,write,save}=env
  const key='faces/001Chelsea/profiles/1999999988.png'

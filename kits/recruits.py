@@ -59,7 +59,8 @@ One photorealistic football media day portrait of a fictional male player aged {
 Wear a completely blank solid {shirt} jersey, narrow white crew neck, natural knit and folds.
 NO logos, lettering, sponsor, crests, numbers, stripes or patterns. No hands, ball or gloves.
 Include the whole chest below the collar, collar bottom 60% down the square frame.
-Soft muted gray stadium bokeh, no blue or green behind the subject. No additional people."""
+Soft stadium bokeh in natural colors. Keep the shoulders and sleeves sharply defined
+against the blurred background. No additional people."""
 
 
 def cutout(data):

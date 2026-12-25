@@ -1,6 +1,60 @@
 'use strict'
-// New signings use a plain, front-facing training shirt on a neutral background.
-// Follow the connected fabric from the chest, never an isolated patch in the crowd.
+// Find a continuous edge from the neck down each sleeve. A patch of crowd
+// touching the jersey cannot make the outline climb back up the picture.
+function trimShoulders(pixels,colors,n,cut){
+ const step=new Int8Array(n*n)
+ const cap=32,center=n>>1
+ const contrast=(i,j)=>{
+  const a=i*4,b=j*4
+  return Math.max(Math.abs(pixels[a]-pixels[b]),Math.abs(pixels[a+1]-pixels[b+1]),
+   Math.abs(pixels[a+2]-pixels[b+2]))
+ }
+ for(const dir of [-1,1]){
+  const end=dir<0?0:n-1
+  const score=new Int32Array(n)
+  let border=0
+  for(let y=cut;y<n;y++){
+   // Let visible fabric run off the frame. Fade that evidence through
+   // smooth areas so a distant patch of the same hue cannot lock the edge.
+   const rim=y*n+end
+   if(!colors[rim])border=0
+   else if(contrast(rim,rim-2*n)>=10)border=cap
+   else if(border)border--
+   for(let x=center;;x+=dir){
+    const i=y*n+x
+    // Look outward and up across the contour. Favor continuous edges over
+    // short highlights and discount the bright collar near the midline.
+    let weight=x===end?border:0
+    if(colors[i]&&x!==end){
+     const signal=Math.max(0,contrast(i,i-n+dir)-6)
+     weight=Math.round(Math.min(cap,signal)*Math.abs(x-center)/center)
+    }
+    // Step out or down. Charge for reversing direction on a taper, with
+    // a stronger penalty for leaving the frame to follow an interior fold.
+    const across=x===center?-1:score[x-dir]
+    const turnCost=x+dir===end?2*cap:1.5*cap
+    const inward=x===end?-1:score[x+dir]-turnCost
+    const best=Math.max(score[x],across,inward)
+    step[i]=best===score[x]?0:best===across?-1:1
+    score[x]=best+weight
+    if(x===end)break
+   }
+  }
+  // End at the last supported pixel, then trim before flood fill so that
+  // patches cut off from the chest cannot rejoin the shirt.
+  let x=end
+  while(x!==center&&score[x]===score[x-dir])x-=dir
+  for(let y=n-1;y>=cut;y--){
+   const row=y*n
+   if(dir<0)colors.fill(0,row,row+x)
+   else colors.fill(0,row+x+1,row+n)
+   while(step[row+x]===-1)x-=dir
+   if(step[row+x]===1)x+=dir
+  }
+ }
+}
+
+// Follow the connected fabric from the chest, ignoring isolated patches of color.
 function shirtRegion(pixels,keeper){
  const n=621,cut=255,area=n*n
  const colors=new Uint8Array(area),queue=new Int32Array(area)
@@ -8,6 +62,7 @@ function shirtRegion(pixels,keeper){
   const r=pixels[4*i],g=pixels[4*i+1],b=pixels[4*i+2]
   colors[i]=keeper?g>38&&g>r*1.35&&g>b*1.03:g>9&&b>44&&b>r*1.32&&b>g*1.13&&b-r>14
  }
+ trimShoulders(pixels,colors,n,cut)
  let best=0,shirt
  for(let y=470;y<=605;y+=15)for(let x=226;x<=394;x+=12){
   const seed=y*n+x
