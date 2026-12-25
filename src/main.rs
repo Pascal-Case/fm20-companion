@@ -176,11 +176,15 @@ fn empty_reading(
         history_error: None,
     }
 }
-fn read(reader: &mut Option<capture::Reader>, confirm: bool) -> Result<capture::Frame> {
+fn read(
+    reader: &mut Option<capture::Reader>,
+    confirm: bool,
+    known: &std::collections::HashSet<String>,
+) -> Result<capture::Frame> {
     if reader.is_none() {
         *reader = Some(capture::Reader::new()?);
     }
-    let f = reader.as_mut().unwrap().read(confirm)?;
+    let f = reader.as_mut().unwrap().read(confirm, known)?;
     anyhow::ensure!(
         f.board.is_some() || !f.lines.is_empty(),
         "읽을 수 있는 글자가 없습니다"
@@ -205,6 +209,8 @@ fn collect(
     let mut retry_db = 0;
     let mut db_error = None;
     let mut reader = None;
+    let mut club_revision = None;
+    let mut club_names = std::collections::HashSet::new();
     let mut last = None;
     let mut sent = 0;
     let mut failures = 0;
@@ -250,7 +256,16 @@ fn collect(
             }
         }
         let mut r = empty_reading("waiting", "FM2020 실행 대기 중", last, &src, &book);
-        match read(&mut reader, book.needs_confirmation(now())) {
+        if club_revision != Some(src.revision) {
+            club_names.clear();
+            if let Some(history) = src.snapshot.as_ref().and_then(|s| s.history.as_ref()) {
+                for side in history.matches.iter().flat_map(|m| &m.sides) {
+                    club_names.insert(board::label(&side.name));
+                }
+            }
+            club_revision = Some(src.revision);
+        }
+        match read(&mut reader, book.needs_confirmation(now()), &club_names) {
             Ok(f) => {
                 let ms = now();
                 last = Some(ms);

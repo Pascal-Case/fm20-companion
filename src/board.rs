@@ -1,6 +1,7 @@
 //! FM20 100% UI scoreboard. Validate the separator and all seven segments.
 //! An unknown shape is left blank rather than interpreted as zero.
 use anyhow::{Result, ensure};
+use std::collections::HashSet;
 use windows::{
     Graphics::Imaging::{BitmapBufferAccessMode, BitmapPixelFormat, SoftwareBitmap},
     Media::Ocr::OcrEngine,
@@ -26,6 +27,29 @@ pub struct Top {
 
 const TEAM_SCALE: usize = 2;
 const TEAM_HEIGHT: usize = 38;
+pub const HOME_UNKNOWN: &str = "홈팀 미확인";
+pub const AWAY_UNKNOWN: &str = "원정팀 미확인";
+
+pub fn label(text: &str) -> String {
+    text.chars()
+        .filter(|c| c.is_alphanumeric() || *c == '-')
+        .collect()
+}
+
+// The save only breaks ties between actual OCR results. A new opponent
+// may never have appeared in the managed club's fixture history.
+fn choose_team(known: &HashSet<String>, read: impl Fn(bool) -> Result<String>) -> String {
+    let first = read(false).unwrap_or_default();
+    if !first.is_empty() && (known.is_empty() || known.contains(&first)) {
+        return first;
+    }
+    let second = read(true).unwrap_or_default();
+    if first.is_empty() || known.contains(&second) {
+        second
+    } else {
+        first
+    }
+}
 
 impl Top {
     pub fn from_bitmap(bitmap: &SoftwareBitmap) -> Result<Self> {
@@ -196,9 +220,10 @@ impl Top {
     }
 
     // The team labels are too small for reliable full-window Korean OCR.
-    fn team(&self, engine: &OcrEngine, x0: usize, x1: usize) -> Result<String> {
-        let w = (x1 - x0) * TEAM_SCALE;
-        let h = TEAM_HEIGHT * TEAM_SCALE;
+    fn team(&self, engine: &OcrEngine, x0: usize, x1: usize, plain: bool) -> Result<String> {
+        let scale = if plain { 3 } else { TEAM_SCALE };
+        let w = (x1 - x0) * scale;
+        let h = TEAM_HEIGHT * scale;
         let img = SoftwareBitmap::Create(BitmapPixelFormat::Gray8, w as i32, h as i32)?;
         {
             let lock = img.LockBuffer(BitmapBufferAccessMode::Write)?;
@@ -217,46 +242,89 @@ impl Top {
             );
             // Exclusive lock on the newly allocated grayscale bitmap.
             let pixels = unsafe { std::slice::from_raw_parts_mut(ptr, n as usize) };
-            self.team_pixels(
-                x0,
-                x1,
-                &mut pixels[desc.StartIndex as usize..],
-                desc.Stride as usize,
-            );
+            let pixels = &mut pixels[desc.StartIndex as usize..];
+            let stride = desc.Stride as usize;
+            if plain {
+                // Thin strokes in short labels can disappear in the softened pass.
+                for y in 0..h {
+                    for x in 0..w {
+                        let (r, g, b) = self.rgb(x0 + x / scale, 11 + y / scale);
+                        pixels[y * stride + x] = 255 - r.min(g).min(b);
+                    }
+                }
+            } else {
+                self.team_pixels(x0, x1, pixels, stride);
+            }
         }
         let txt = engine.RecognizeAsync(&img)?.join()?.Text()?.to_string();
         img.Close()?;
-        let label: String = txt
-            .chars()
-            .filter(|c| c.is_alphanumeric() || *c == '-')
-            .collect();
-        Ok(label)
+        Ok(label(&txt))
     }
-    pub fn read(&self, engine: &OcrEngine) -> Result<Option<Board>> {
-        let Some((home_goals, away_goals, dx)) = self.score() else {
-            return Ok(None);
-        };
+    pub fn read(&self, engine: &OcrEngine, known: &HashSet<String>) -> Option<Board> {
+        let (home_goals, away_goals, dx) = self.score()?;
         let (clock, paused) = if dx == 0 { self.time() } else { (None, false) };
-        let home = self.team(engine, 240 + dx, 422 + dx)?;
-        let away = self.team(engine, 589 + dx, 760 + dx)?;
-        if home.is_empty() || away.is_empty() || home == away {
-            return Ok(None);
+        let team = |l, r| choose_team(known, |plain| self.team(engine, l + dx, r + dx, plain));
+        let mut home = team(240, 422);
+        let mut away = team(589, 760);
+        // Never discard a verified score and clock because a team label failed.
+        if home == away {
+            home.clear();
+            away.clear();
         }
-        Ok(Some(Board {
-            home,
-            away,
+        if clock.is_none() && home.is_empty() && away.is_empty() {
+            return None;
+        }
+        Some(Board {
+            home: if home.is_empty() {
+                HOME_UNKNOWN.into()
+            } else {
+                home
+            },
+            away: if away.is_empty() {
+                AWAY_UNKNOWN.into()
+            } else {
+                away
+            },
             home_goals,
             away_goals,
             clock,
             paused,
             shifted: dx > 0,
-        }))
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn retry_short_labels_independently_and_only_accept_exact_club_matches() {
+        let known = [label("Blue FC"), label("Red")].into();
+        let choose =
+            |a: &str, b: &str| choose_team(&known, |plain| Ok(label(if plain { b } else { a })));
+        assert_eq!(choose("", "Blue FC"), "BlueFC");
+        assert_eq!(choose("B1ueFC", "Blue FC"), "BlueFC");
+        assert_eq!(choose("B1ueFC", "BluFC"), "B1ueFC");
+        assert_eq!(choose("NewTown", ""), "NewTown");
+        assert_eq!(
+            choose_team(&known, |plain| {
+                assert!(!plain);
+                Ok("Red".into())
+            }),
+            "Red"
+        );
+        assert_eq!(
+            choose_team(&HashSet::new(), |plain| {
+                if plain {
+                    Ok("Blue".into())
+                } else {
+                    anyhow::bail!("OCR failure")
+                }
+            }),
+            "Blue"
+        );
+    }
+
     #[test]
     fn team_ocr_keeps_gaps_and_soft_edges_on_coloured_panels() {
         // Two white strokes with an antialiased gap and a solid intersection.

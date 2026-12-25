@@ -188,12 +188,16 @@ impl Reader {
         Ok(bitmap)
     }
 
-    pub fn read(&mut self, confirm: bool) -> Result<Frame> {
+    pub fn read(
+        &mut self,
+        confirm: bool,
+        known: &std::collections::HashSet<String>,
+    ) -> Result<Frame> {
         let bitmap = self.frame()?;
         let captured_ms = crate::now();
         let board = crate::board::Top::from_bitmap(&bitmap)
-            .and_then(|top| top.read(&self.engine))
-            .unwrap_or_default();
+            .ok()
+            .and_then(|top| top.read(&self.engine, known));
         // Read the clock every pass and the rest of a playing screen less often.
         // FM can replace the clock with an end label without moving the score.
         if clock_only(board.as_ref(), self.last_full, confirm) {
