@@ -399,6 +399,7 @@ function matchDetail(){
   GoalReplay.start(trigger,view.fixture===f?frames:A.goalFrames(view.fixture))
  }
  loadBadges($('detail'))
+ RecordsView.match($('detail'),games,f,Season.startMonth())
  const tabs=[['numbers','주요 지표'],['duel','양 팀 비교'],['tactics','전술'],['lineup','선수 기록'],['form','최근 흐름']]
  $('detail').insertAdjacentHTML('beforeend',`
  ${Stands.result(f)}
@@ -637,6 +638,7 @@ function players(){
  <option value="faces" ${group==='faces'?'selected':''} ${Faces.available()?'':'hidden'}>페이스팩 등록 선수</option></select></div>
  <div class="hint"><span id="rangeHint"></span><br><span id="abilityHint"></span>
  ${!offline && window.chrome?.webview?'<button id="openYouth" aria-haspopup="dialog" aria-controls="youthDialog">유망주 생성 조정</button>':''}
+ <button id="rc-styles" aria-haspopup="dialog" hidden>닮은꼴 유망주</button>
  <button id="showRosterNotice" aria-controls="rosterNotice" hidden>명단 알림 보기</button>
  <button id="moreColumns">다른 열 보기 →</button></div>
  <div id="rosterNotice" hidden><span id="rosterText" role="status"></span>
@@ -646,6 +648,7 @@ function players(){
  playerTable()
 }
 function updateHint(){
+ RecordsView.squadButton($('rc-styles'),save)
  const f=view.fixture
  write($('rangeHint'),f?`${selectorLabel()} · ${f.date.replaceAll('-','.')}까지 ${view.recent.length}경기`:'집계할 경기가 없습니다. 경기 분석에서 범위를 확인하세요.')
  const mode=squad?.save_uids?.length?'명단·CA·PA 자동 갱신':save?.club_id?'명단 HTML · 다음 저장부터 자동 갱신':'CA·PA 저장 기준'
@@ -762,6 +765,7 @@ function infoPlayer(){
  ${p.html['현재 기량']!=null?`<h3>내보낸 명단 <small>${esc(squad.date_hint||'HTML')}</small></h3>
  ${Object.entries(p.html).filter(([k])=>!['이름','포지션','국적','나이'].includes(k)).map(([k,v])=>line(esc(k),esc(v||'—'))).join('')}`:'<p class="muted">세이브에서 새로 확인한 선수입니다.</p>'}`:''}
  ${line('선수 ID',num(p.uid))}</div>`
+ RecordsView.player($('player'),p,view.history,Season.startMonth())
  updateTrend()
 }
 
@@ -1110,6 +1114,7 @@ document.addEventListener('click',e=>{
  }
 })
 document.addEventListener('keydown',e=>{
+ if(document.querySelector('.rc-dialog[open]'))return
  if($('fontDialog').open||$('matchday').open||$('youthDialog').open||e.isComposing||e.altKey||e.metaKey||e.ctrlKey)return
  if(e.key==='Escape'){
   if(Rematch.close(true)||GoalReplay.close(true)){e.preventDefault();return}

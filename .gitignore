@@ -22,6 +22,9 @@
 !/web/season.js
 !/web/season-view.js
 !/web/season.css
+!/web/records.js
+!/web/records-view.js
+!/web/records.css
 !/web/fonts.js
 !/web/youth.js
 !/web/training.js
@@ -36,6 +39,7 @@
 !/tests/
 /tests/*
 !/tests/analysis.test.cjs
+!/tests/records.test.cjs
 !/tests/ui.test.cjs
 !/package.json
 !/package-lock.json

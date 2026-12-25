@@ -14,9 +14,68 @@ const page=read('index.html').replace('/*STYLE*/',read('style.css'))
   .replace('/*YOUTH*/',read('youth.js'))
   .replace('/*SEASON*/',read('season.js')).replace('/*SEASON_VIEW*/',read('season-view.js'))
   .replace('/*SEASON_STYLE*/',read('season.css'))
+  .replace('/*RECORDS*/',read('records.js')).replace('/*RECORDS_VIEW*/',read('records-view.js'))
+  .replace('/*RECORDS_STYLE*/',read('records.css'))
   .replace('/*TRAINING_STYLE*/',read('training.css')).replace('/*TRAINING*/',read('training.js'))
   .replace('/*SOCIAL_STYLE*/',read('social.css')).replace('/*SOCIAL*/',read('social.js'))
   .replace('/*APP*/',read('app.js'))
+
+test('Ghost replay, verified duos and striker profiles share only the selected snapshot',async t=>{
+ const browser=await chromium.launch({executablePath:process.env.QA_BROWSER||undefined})
+ t.after(()=>browser.close())
+ const p=await browser.newPage({viewport:{width:1152,height:805},offline:true,reducedMotion:'reduce'})
+ const errors=[]
+ p.on('pageerror',e=>errors.push(e.message))
+ p.setDefaultTimeout(7500)
+ await p.setContent(page)
+ const v=snapshot(2),{traits}=require('../web/records.js')
+ v.save.management={as_of:'2024-11-01'}
+ for(const [i,a] of v.save.players.entries()){
+  a.identity={relation:'first_team'}
+  a.birth_year=i===0?1996:2006
+  a.birth_day=150
+  a.profile={positions:{ST:20},attributes:Object.fromEntries(traits.map(([k],j)=>[k,10+(i===2?1-j%2:j%2)]))}
+ }
+ for(const [i,f] of v.save.history.matches.entries()){
+  f.us=0;f.id=i+1;f.date=i?'2023-11-01':'2024-11-01'
+  f.competition='English Premier League';f.competition_uid=11
+  f.sides=[{id:1,name:'Our team',score:i?0:2,shots:8},{id:2,name:'Visitors',score:0,shots:3}]
+  f.goals=i?[]:[10,20].map(minute=>({side:0,minute,kind:0,scorer:'Player C',scorer_uid:3,path:{assist_uid:1}}))
+  if(!i){f.lineup[0].assists=2;f.lineup[2].goals=2}
+ }
+ await p.evaluate(x=>receive(x),v)
+ await p.click('#rc-ghost')
+ assert.equal(await p.textContent('.rc-lane strong'),'2–0')
+ await p.click('.rc-toggle')
+ assert.equal(await p.textContent('.rc-lane strong'),'0–0')
+ await p.click('.rc-toggle')
+ assert.equal(await p.textContent('.rc-lane strong'),'1–0')
+ await p.evaluate(x=>receive(x),snapshot(1))
+ assert.equal(await p.textContent('.rc-lane strong'),'1–0')
+ await p.keyboard.press('Escape')
+ await p.waitForSelector('.rc-dialog',{state:'detached'})
+ assert.equal(await p.locator('#rc-ghost').count(),0)
+ await p.evaluate(x=>receive(x),v)
+ await p.click('[data-page="season"]')
+ assert.match(await p.textContent('.rc-season'),/승점 \+2/)
+ assert.equal(await p.locator('[data-wire]').count(),1)
+ await p.click('#rc-pair-0')
+ assert.equal(await p.textContent('.rc-board strong'),'1–0')
+ await p.click('.rc-toggle')
+ assert.equal(await p.textContent('.rc-board strong'),'2–0')
+ await p.click('.rc-close')
+ await p.selectOption('#sn-venue','1')
+ assert.equal(await p.locator('.rc-duos').count(),0)
+ await p.click('[data-page="players"]')
+ await p.click('#rc-styles')
+ assert.equal(await p.locator('.rc-attr').count(),14)
+ await p.keyboard.press('Escape')
+ await p.evaluate(x=>receive({...x,static:true}),v)
+ assert.equal(await p.isVisible('#rc-styles'),false)
+ await p.click('[data-page="season"]')
+ assert.equal(await p.locator('.rc-duos').count(),0)
+ assert.deepEqual(errors,[])
+})
 
 function snapshot(n){
   const players=['가나다','Player B','Player C'].map((name,i)=>({name,uid:i+1,ca:100+i,pa:125,team_id:1}))
