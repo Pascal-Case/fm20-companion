@@ -623,8 +623,19 @@ button.phase[aria-pressed=true] b{color:var(--accent)}
 #fontButton:hover,#fontClose:hover,#fontReset:hover{color:var(--accent)}
 #fontDialog{margin:auto;width:min(456px,calc(100% - 24px));max-height:calc(100dvh - 24px);padding:20px 22px 18px;border-radius:12px;border:1px solid var(--edge);background:var(--side);color:var(--text);font:14px/1.4 var(--system-font);box-shadow:0 20px 60px #0006}
 #fontDialog::backdrop,#youthDialog::backdrop{background:rgb(3 10 20 / 68%)}
-#openYouth{margin-left:8px;padding:4px;color:var(--accent);font-weight:650}
-#openYouth:hover{text-decoration:underline;text-underline-offset:3px}
+#openYouth,#clubKits{margin-left:8px;padding:4px;color:var(--accent);font-weight:650}
+#openYouth:hover,#clubKits:hover{text-decoration:underline;text-underline-offset:3px}
+#chelseaStudio{width:min(850px,94vw);max-height:92vh;padding:clamp(18px,3vw,36px);background:var(--side);color:var(--ink);border:1px solid var(--edge);border-radius:14px}
+#chelseaStudio::backdrop{background:#030912b8}
+#chelseaStudio form{float:right}
+#chelseaStudio button{padding:5px 10px;color:var(--text);border:1px solid var(--edge);border-radius:6px}
+#chelseaStudio small{color:var(--blue);font-size:12px;font-weight:700;letter-spacing:.14em}
+#chelseaStudio h2{margin:6px 0 0;font-size:24px}
+.studioShirts{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:22px 0;color:var(--text)}
+.studioShirts figure{margin:0;text-align:center;font-size:14px;font-weight:650}
+.studioShirts img{display:block;width:100%;margin-bottom:12px;filter:drop-shadow(0 9px 6px #0004)}
+#chelseaStudio p{font-size:14px;font-weight:650;border-top:1px solid var(--border);padding-top:18px;margin:0}
+#chelseaStudio footer{margin-top:6px;padding:0;border:0;min-height:0;color:var(--muted);font-size:13px;line-height:1.6}
 #youthDialog{margin:auto;width:min(760px,calc(100% - 24px));max-width:none;max-height:calc(100dvh - 24px);padding:22px 24px 18px;border-radius:12px;border:1px solid var(--edge);background:var(--side);color:var(--text);font:14px/1.5 var(--system-font);font-variant-numeric:tabular-nums;box-shadow:0 20px 60px #0006}
 #youthDialog[open],#youthOptions:not([hidden]){display:flex;flex-direction:column}
 #youthOptions{min-height:0}

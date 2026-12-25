@@ -109,6 +109,7 @@ function rememberMatch(){
 }
 
 function receive(v){
+ if('kit_studio' in v)return KitStudio.receive(v.kit_studio)
  if('world' in v)return World.assets(v.world)
  if('social' in v)return Social.receive(v.social)
  if('face_revision' in v)return Faces.receive(v)
@@ -639,6 +640,33 @@ function rosterCommand(id){
  if(id==='showRosterNotice')focusControl($('dismissRoster'))
 }
 const sortIcon='<svg width="10" height="9" viewBox="0 0 10 9" aria-hidden="true"><path fill="currentColor" d="M0 2L5 8L10 2"/></svg>'
+const KitStudio=(()=>{
+ let current=null,dialog
+ function refresh(){
+  const button=$('clubKits')
+  const active=current&&save?.club_id===542&&current.stamp===save.file_modified_unix_ms
+  if(button)button.hidden=!active
+  if(!active)dialog?.close()
+ }
+ function open(){
+  if(!current||current.stamp!==save?.file_modified_unix_ms)return
+  const {year,images,count,sponsor}=current
+  dialog=document.createElement('dialog')
+  dialog.id='chelseaStudio'
+  dialog.setAttribute('aria-labelledby','studioTitle')
+  dialog.innerHTML=`<form method="dialog"><button aria-label="닫기" autofocus>닫기</button></form>
+   <small>CHELSEA FC　/　${year}–${String(year+1).slice(-2)}</small>
+   <h2 id="studioTitle">첼시 유니폼</h2>
+   <div class="studioShirts">${['홈','원정','서드'].map((name,i)=>
+    `<figure><img alt="${name} 유니폼" src="data:image/png;base64,${esc(images[i])}"><figcaption>${name}</figcaption></figure>`).join('')}</div>
+   <p>${sponsor==='samsung'?'SAMSUNG · 계약 '+(year-2116)+'/7시즌':'YOKOHAMA'}　·　프로필 ${count}명 적용</p>
+   <footer>7월 1일 이후 첫 저장 시 자동으로 바뀝니다. FM에서 이전 유니폼이 보이면 스킨을 다시 불러오세요.</footer>`
+  dialog.addEventListener('close',e=>e.target.remove(),{once:true})
+  document.body.append(dialog)
+  dialog.showModal()
+ }
+ return {refresh,open,receive(value){current=value;refresh()}}
+})()
 function players(){
  const groups=[['','현재 명단'],['named','기간 내 경기 명단'],['team','주요 팀'],['changed','기량 변동'],['played','기간 내 출전'],['prospect','21세 이하']]
  if(group==='faces'&&!Faces.available())group=''
@@ -647,6 +675,7 @@ function players(){
  <select id="group" aria-label="선수 필터">${groups.map(([k,t])=>`<option value="${k}" ${group===k?'selected':''}>${t}</option>`).join('')}
  <option value="faces" ${group==='faces'?'selected':''} ${Faces.available()?'':'hidden'}>페이스팩 등록 선수</option></select></div>
  <div class="hint"><span id="rangeHint"></span><br><span id="abilityHint"></span>
+ <button id="clubKits" aria-haspopup="dialog" hidden>첼시 유니폼</button>
  ${!offline && window.chrome?.webview?'<button id="openYouth" aria-haspopup="dialog" aria-controls="youthDialog">유망주 생성 조정</button>':''}
  <button id="rc-styles" aria-haspopup="dialog" hidden>닮은꼴 유망주</button>
  <button id="showRosterNotice" aria-controls="rosterNotice" hidden>명단 알림 보기</button>
@@ -658,6 +687,7 @@ function players(){
  playerTable()
 }
 function updateHint(){
+ KitStudio.refresh()
  RecordsView.squadButton($('rc-styles'),save)
  const f=view.fixture
  write($('rangeHint'),f?`${selectorLabel()} · ${f.date.replaceAll('-','.')}까지 ${view.recent.length}경기`:'집계할 경기가 없습니다. 경기 분석에서 범위를 확인하세요.')
@@ -1045,6 +1075,7 @@ document.addEventListener('click',e=>{
  if(d.tr)return Training.click(b)
  if(d.page)return navigate(d.page)
  if(b.id==='openYouth')return Youth.open()
+ if(b.id==='clubKits')return KitStudio.open()
  if(['applyRoster','dismissRoster','showRosterNotice'].includes(b.id))return rosterCommand(b.id)
  if(b.id==='openMatchday'||b.id==='profileName'){
   GoalReplay.close(false)
@@ -1127,7 +1158,7 @@ document.addEventListener('click',e=>{
  }
 })
 document.addEventListener('keydown',e=>{
- if(document.querySelector('.rc-dialog[open]'))return
+ if(document.querySelector('.rc-dialog[open],#chelseaStudio[open]'))return
  if($('fontDialog').open||$('matchday').open||$('youthDialog').open||e.isComposing||e.altKey||e.metaKey||e.ctrlKey)return
  if(e.key==='Escape'){
   if(Rematch.close(true)||GoalReplay.close(true)){e.preventDefault();return}

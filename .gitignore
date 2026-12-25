@@ -13,6 +13,12 @@
 !/src/
 /src/*
 !/src/*.rs
+!/kits/
+/kits/*
+!/kits/*.cjs
+!/kits/*.js
+!/kits/*.ps1
+!/kits/README.md
 !/web/
 /web/*
 !/web/index.html
@@ -47,6 +53,7 @@
 /tests/*
 !/tests/analysis.test.cjs
 !/tests/records.test.cjs
+!/tests/kits.test.cjs
 !/tests/ui.test.cjs
 !/package.json
 !/package-lock.json

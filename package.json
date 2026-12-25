@@ -2,7 +2,7 @@
   "name": "fm20-companion-tests",
   "private": true,
   "scripts": {
-    "test": "node --test --test-concurrency=1 tests/analysis.test.cjs tests/records.test.cjs tests/ui.test.cjs"
+    "test": "node --test --test-concurrency=1 tests/analysis.test.cjs tests/records.test.cjs tests/kits.test.cjs tests/ui.test.cjs"
   },
   "devDependencies": {
     "playwright": "1.66.0"

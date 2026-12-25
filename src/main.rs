@@ -10,6 +10,7 @@ mod fixtures;
 mod fonts;
 mod formation;
 mod history;
+mod kits;
 mod live;
 mod logos;
 mod management;

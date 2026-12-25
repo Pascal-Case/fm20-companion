@@ -41,10 +41,11 @@ fn rows(path: &Path) -> Vec<Row> {
 struct Sources {
     links: Vec<(PathBuf, SystemTime)>,
     packs: Vec<(PathBuf, SystemTime)>,
+    portraits: Vec<(PathBuf, SystemTime)>,
 }
 
 impl Sources {
-    // Watch small manifests only. Never descend into the ordinary face packs.
+    // Directory timestamps detect atomic portrait swaps without enumerating photos.
     fn discover(folder: &Path) -> Self {
         let mut sources = Self::default();
         for (dir, paired) in [
@@ -80,6 +81,10 @@ impl Sources {
                     && let Ok(time) = meta.modified()
                 {
                     let list = if paired {
+                        let profiles = root.join("profiles");
+                        if let Ok(time) = fs::metadata(&profiles).and_then(|m| m.modified()) {
+                            sources.portraits.push((profiles, time));
+                        }
                         &mut sources.packs
                     } else {
                         &mut sources.links
@@ -90,6 +95,7 @@ impl Sources {
         }
         sources.links.sort();
         sources.packs.sort();
+        sources.portraits.sort();
         sources
     }
 }

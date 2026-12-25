@@ -415,6 +415,7 @@ pub fn show(rx: &Receiver<Update>, dir: &Path, roster: mpsc::SyncSender<u64>) ->
         let (results, replies) = mpsc::channel();
         // The feed stays available while the separate save watcher waits for OpenAI.
         let auto_social = crate::social::watch(dir, results.clone());
+        let studio = crate::kits::watch(dir, results.clone());
         let social = crate::social::worker(dir, results.clone());
         let settings_token = settings_bridge(&web, dir, requests.clone(), social, roster)?;
         let data_dir = dir.to_path_buf();
@@ -488,6 +489,7 @@ pub fn show(rx: &Receiver<Update>, dir: &Path, roster: mpsc::SyncSender<u64>) ->
                         if table.save.is_some() {
                             // A single wakeup is enough. The watcher reads the newest cache.
                             let _ = auto_social.try_send(());
+                            let _ = studio.try_send(());
                         }
                     }
                     if let Some(trends) = update.trends {
