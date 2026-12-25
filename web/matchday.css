@@ -119,6 +119,11 @@
 .md-collect-head b{background:#091630e6;border-radius:4px;padding:1cqw 2cqw;font-size:5cqw;letter-spacing:-.025em;color:var(--foil);text-shadow:0 1px 3px #05132e}
 .md-collect-head .kit{width:14cqw}
 .md-jersey{position:absolute;width:79%;top:13%;left:10.5%;filter:drop-shadow(0 5px 5px #05102499)}
+.md-plastic fm-face[profile]:not(:empty){position:absolute;inset:1.5cqw 1.5cqw auto;width:auto;height:67%;margin:0;border-radius:4cqw 4cqw 0 0;overflow:hidden;mask-image:linear-gradient(black 65%,transparent 99%)}
+.md-plastic fm-face[profile] img{object-fit:cover;object-position:50% 15%}
+.md-plastic fm-face:not(:empty)+.md-jersey{display:none}
+.md-plastic:has(fm-face img) .md-collect-head svg.kit{display:none}
+.md-plastic:has(fm-face img):after{opacity:.25}
 .md-collect-name{position:absolute;inset:57% 4% auto;display:grid;place-items:center;line-height:1.12;font-size:8.5cqw;letter-spacing:-.035em;height:18%;font-weight:900;text-wrap:balance;text-shadow:0 2px 4px #030d22}
 .md-collect-name.mid{font-size:6.4cqw;overflow-wrap:anywhere}
 .md-collect-name.short{font-size:5cqw;overflow-wrap:anywhere;overflow:hidden}

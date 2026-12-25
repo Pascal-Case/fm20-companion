@@ -86,7 +86,7 @@ function setScope(pinned, receiving=false) {
  }else if(!receiving)notice=''
  view=next
  roster=A.players(squad,save,view)
- if(!roster.some(p=>p.key===focusPlayer)){
+ if(!roster.some(p=>p.key===focusPlayer) && !(group==='faces' && save?.players?.some(p=>A.playerKey(p.uid)===focusPlayer))){
   focusPlayer=roster.find(p=>p.uid!=null)?.key||roster[0]?.key
  }
 }
@@ -106,6 +106,7 @@ function rememberMatch(){
 }
 
 function receive(v){
+ if('face_revision' in v)return Faces.receive(v)
  if(v.roster_busy){rosterAction='busy';updateRosterNotice();return}
  if('season' in v)return Season.receive(v.season)
  if('training' in v)return Training.receive(v.training)
@@ -214,6 +215,72 @@ function competitionLabel(name){
  const item=competitionTypes.find(([pattern])=>pattern.test(name))
  if(!item)return {full:name,short:name,tone:'other'}
  return {full:item[1],short:item[2],tone:item[3]}
+}
+
+// Player photos stay in memory. A pack update replaces only the images, keeping
+// scroll, open dialogs, keyboard focus and any unsaved training notes intact.
+const Faces=(()=>{
+ let revision=0,players={}
+ const portraits=new Map(),pending=new Set()
+ const same=(a,b)=>a.normalize('NFC').trim()===b.normalize('NFC').trim()
+ function receive(v){
+  if(v.faces){
+   if(v.face_revision<=revision)return
+   revision=v.face_revision
+   players=v.faces
+   portraits.clear()
+   pending.clear()
+   for(const el of document.querySelectorAll('fm-face'))el.paint()
+   if(page==='players'){
+    const option=$('group').querySelector('[value=faces]')
+    if(option)option.hidden=!Faces.available()
+    if(group==='faces'){
+     if(!Faces.available())$('group').value=group=''
+     playerTable()
+    }
+   }
+  }else if(v.face_revision===revision && pending.delete(v.portrait)){
+   if(v.data){
+    portraits.set(v.portrait,v.data)
+    if(portraits.size>6)portraits.delete(portraits.keys().next().value)
+   }
+   for(const el of document.querySelectorAll('fm-face[profile]')){
+    if(Number(el.dataset.uid)===v.portrait && v.data)el.paint()
+   }
+  }
+ }
+ customElements.define('fm-face',class extends HTMLElement{
+  connectedCallback(){this.paint()}
+  paint(){
+   this.replaceChildren()
+   const uid=Number(this.dataset.uid),row=players[uid]
+   if(!row||!same(row.name,this.dataset.name))return
+   const profile=this.hasAttribute('profile')
+   if(profile && !portraits.has(uid)){
+    const current=revision
+    requestAnimationFrame(()=>{
+     if(!this.isConnected||revision!==current||pending.has(uid)||portraits.has(uid)||!window.chrome?.webview)return
+     pending.add(uid)
+     window.chrome.webview.postMessage({face_revision:revision,portrait:uid})
+    })
+    return
+   }
+   const data=profile?portraits.get(uid):row.cutout
+   if(!data)return
+   const img=new Image()
+   img.alt=''
+   img.decoding='async'
+   img.onerror=()=>img.remove()
+   img.src='data:image/png;base64,'+data
+   this.append(img)
+  }
+ })
+ const has=p=>!!players[p.uid] && same(players[p.uid].name,p.name)
+ return {receive,has,available:()=>Object.keys(players).length>0}
+})()
+function face(p,profile=false){
+ if(offline||!Number.isInteger(p?.uid)||p.uid<=0||!p.name)return ''
+ return `<fm-face aria-hidden="true" data-uid="${p.uid}" data-name="${esc(p.name)}"${profile?' profile':''}></fm-face>`
 }
 
 function badge(group,id,side){
@@ -483,13 +550,13 @@ function tactics(f,side=f.us,chosen=-1){
  ${report?(timed?(report.regular?'<h3>선발별 정규시간</h3>':'<h3>전술 사용 구간</h3>'):'')+Season.intervalTable(report):''}
  <p class="muted">골키퍼를 제외하고 수비 · 윙백/수비형 미드필더 · 중원 · 공격형 미드필더 · 공격 순으로 셉니다. 전술 이름과 숫자가 다를 수 있습니다. 구간 점유율은 실시간 탭의 관측 기록에서 확인하세요.</p>
  ${side===f.us?`<details data-metric="positions" class="position-log"><summary>선수별 위치와 교체 기록</summary>
- ${f.lineup.filter(a=>a.played).map(a=>`<div class="line"><button data-player="${A.playerKey(a.uid)}">${esc(a.name)}</button><b>${roles(a)}</b></div>`).join('')}</details>`:''}`
+ ${f.lineup.filter(a=>a.played).map(a=>`<div class="line"><button data-player="${A.playerKey(a.uid)}">${face(a)}${esc(a.name)}</button><b>${roles(a)}</b></div>`).join('')}</details>`:''}`
 }
 
 function lineup(f){
  const goals=sum(f.lineup.filter(p=>p.played),p=>p.goals)
  $('sheet').innerHTML=`<div class="scroll"><table><thead><tr><th>${esc(team(f).name)}</th><th>출전</th><th>골</th><th>도움</th><th>슈팅</th><th>유효</th><th>패스 성공/시도</th><th>성공률</th><th>체/경</th><th>위치 · 교체</th></tr></thead>
- <tbody>${f.lineup.map(p=>`<tr><td><button data-player="${A.playerKey(p.uid)}">${esc(p.name)}</button></td><td>${position(p)}</td>
+ <tbody>${f.lineup.map(p=>`<tr><td><button data-player="${A.playerKey(p.uid)}">${face(p)}${esc(p.name)}</button></td><td>${position(p)}</td>
  ${[p.goals,p.assists,p.shots,p.on_target,`${p.completed} / ${p.passes}`,pct(ratio(p.completed,p.passes))].map(v=>`<td>${p.played?num(v):'—'}</td>`).join('')}
  <td>${pct(p.condition)}</td><td>${roles(p)}</td></tr>`).join('')}</tbody></table></div>
  ${goals===team(f).score?'':`<p class="comparison">팀 득점 ${team(f).score}골 · 선수 득점 합계 ${goals}골. 차이는 개인 기록에 배정하지 않았습니다.</p>`}
@@ -557,9 +624,11 @@ function rosterCommand(id){
 const sortIcon='<svg width="10" height="9" viewBox="0 0 10 9" aria-hidden="true"><path fill="currentColor" d="M0 2L5 8L10 2"/></svg>'
 function players(){
  const groups=[['','현재 명단'],['named','기간 내 경기 명단'],['team','주요 팀'],['changed','기량 변동'],['played','기간 내 출전'],['prospect','21세 이하']]
+ if(group==='faces'&&!Faces.available())group=''
  $('page').innerHTML=`<section class="roster"><div class="toolbar"><h1>선수단 <span id="count"></span></h1>
  <label class="search">${searchIcon}<input id="query" value="${esc(query)}" type="search" placeholder="선수 이름 검색" aria-label="선수 이름 검색"></label>
- <select id="group" aria-label="선수 필터">${groups.map(([k,t])=>`<option value="${k}" ${group===k?'selected':''}>${t}</option>`).join('')}</select></div>
+ <select id="group" aria-label="선수 필터">${groups.map(([k,t])=>`<option value="${k}" ${group===k?'selected':''}>${t}</option>`).join('')}
+ <option value="faces" ${group==='faces'?'selected':''} ${Faces.available()?'':'hidden'}>페이스팩 등록 선수</option></select></div>
  <div class="hint"><span id="rangeHint"></span><br><span id="abilityHint"></span>
  ${!offline && window.chrome?.webview?'<button id="openYouth" aria-haspopup="dialog" aria-controls="youthDialog">유망주 생성 조정</button>':''}
  <button id="showRosterNotice" aria-controls="rosterNotice" hidden>명단 알림 보기</button>
@@ -587,7 +656,7 @@ function inGroup(p){
 }
 let tableRows=[]
 function playerTable(){
- const rows=roster.filter(inGroup)
+ const rows=group==='faces'?A.players(squad,save,view,true).filter(Faces.has):roster.filter(inGroup)
  rows.sort((a,b)=>{
   const x=a[order],y=b[order]
   if(x==null||y==null)return (x==null)-(y==null)
@@ -596,7 +665,7 @@ function playerTable(){
  })
  const cols=smallTable.matches?[columns[0],['appearances','출전'],...columns.slice(8),...columns.slice(2,5),columns[1],...columns.slice(5,8)]:columns
  const cell=(p,k)=>{
-  if(k==='name')return `<button data-select="${p.key}" aria-haspopup="dialog" title="선수 카드 보기">${esc(p.name)}</button>`
+  if(k==='name')return `<button data-select="${p.key}" aria-haspopup="dialog" title="선수 카드 보기">${face(p)}${esc(p.name)}</button>`
   if(k==='ca')return `<b>${num(p.ca)}</b>`
   if(k==='change')return delta(p.change)
   if(k==='named')return p.named||'—'
@@ -644,7 +713,7 @@ function updateTrend(){
  panel.innerHTML=history.length>1?`<h3>기량 변화 <small>저장 ${history.length}회</small></h3><div class="history">${history.map(([time,ca])=>`<span title="${ts(time)}">${ca}</span>`).join('')}</div>`:''
 }
 function infoPlayer(){
- const p=roster.find(r=>r.key===focusPlayer)
+ const p=selectedRow?.p
  if(!p){
   $('player').innerHTML=(rosterContext?'<button id="backMatch">선택 경기로 돌아가기</button>':'')+empty('선택한 선수가 없습니다.')
   return
@@ -655,16 +724,17 @@ function infoPlayer(){
  const entries=p.entries.filter(x=>x.g!==f)
  const historyRow=({g,a})=>`<button data-jump="${esc(A.key(g))}" class="person-game">
  <span>${fmtDate(g.date)}</span><b>${esc(opponent(g).name)}</b><span>${position(a)}</span><b>${pct(a.condition)}</b></button>`
- const label=p.html?[p.position,p.html['국적'],p.html['나이']&&`${p.html['나이']}세`].filter(Boolean).map(esc).join(' · '):'경기 기록 · 현재 명단에 없음'
+ const linked=p.linked==='future_link_candidate'?'합류 예정 후보 · 세이브 기준':'세이브 연결 · 내보낸 명단에 없음'
+ const label=p.html?[p.position,p.html['국적'],p.html['나이']&&`${p.html['나이']}세`].filter(Boolean).map(esc).join(' · '):p.linked?linked:'경기 기록 · 현재 명단에 없음'
  const stats=a?.played?`${line('골 / 도움',`${a.goals} / ${a.assists}`)}${line('슈팅 / 유효',`${a.shots} / ${a.on_target}`)}
  ${line('패스 성공/시도',`${a.completed} / ${a.passes} · ${pct(ratio(a.completed,a.passes))}`)}`:''
- const ability=p.html?`<div class="ability"><span>현재 기량 <b>${num(p.ca)}</b></span><span>잠재 기량 <b>${num(p.pa)}</b></span></div>
+ const ability=(p.html||p.linked)?`<div class="ability"><span>현재 기량 <b>${num(p.ca)}</b></span><span>잠재 기량 <b>${num(p.pa)}</b></span></div>
  <p class="asof">저장 기준 · ${ts(save?.file_modified_unix_ms)}</p>`:''
  const back=f?`<button id="backMatch">${arrow}선택 경기로 돌아가기</button>`:''
  const selected=f?`<section class="appearance">
  <h3>${esc(opponent(f).name)} <small>${fmtDate(f.date)} · ${versus(f)}</small></h3>
  ${line('출전',position(a))}${a?.played?line('위치 · 교체',roles(a)):''}${stats}${a?line('당시 체/경',pct(a.condition)):''}</section>`:''
- $('player').innerHTML=`<div class="bio"><h2><button id="profileName" aria-haspopup="dialog" aria-controls="matchday">${esc(p.name)} <span>카드 보기</span></button></h2><p>${label}</p>
+ $('player').innerHTML=`<div class="bio"><div class="bio-heading">${face(p,true)}<div><h2><button id="profileName" aria-haspopup="dialog" aria-controls="matchday">${esc(p.name)} <span>카드 보기</span></button></h2><p>${label}</p></div></div>
  ${rosterContext?'':ability}</div>
  <div class="profile">${rosterContext?back:'<button id="backList">'+arrow+'선수 목록으로 돌아가기</button>'}
  ${selected}${rosterContext?ability:back}

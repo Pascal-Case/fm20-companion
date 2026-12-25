@@ -380,7 +380,7 @@ const Training=(()=>{
    const m=p.management,t=m?.training,r=recovery(p),a=m?.club_appearances
    const count=n=>a?`${a['played_'+n+'d']} / ${a['starts_'+n+'d']}`:'—'
    const health=r?[r.stage_hint||'회복 중',r.type_name_hint,r.earliest_hint && r.latest_hint?`${md(r.earliest_hint)}~${md(r.latest_hint)}`:null].filter(Boolean).map(esc).join(' · '):s.management?.recovery_table_read&&m?'기록 없음':'미확인'
-   return `<tr><td><b>${esc(p.name)}</b>${first(p)?'':' <small>1군 외</small>'}</td>
+   return `<tr><td><b>${face(p)}${esc(p.name)}</b>${first(p)?'':' <small>1군 외</small>'}</td>
     <td>${scoreCell(p)}</td><td>${timingLabel(p)}${reasonCell(p)}</td>
     <td>${pct(m?.condition_pct)}</td><td>${pct(m?.sharpness_pct)}</td>
     <td>${count(7)}</td><td>${count(14)}</td><td>${count(28)}</td>
@@ -398,7 +398,7 @@ const Training=(()=>{
   const counts=groups.filter(g=>g.players.length||g.key==='current'||g.key==='past')
   return `<div class="tr-reasons"><b>1군 훈련 불만 추정</b> <small>${esc(s.management?.as_of)} · 판독 ${read.length}/${first.length}명 · 등급 미확인 ${first.length-read.filter(p=>satisfaction(p).grade_hint).length}명</small>
    <div class="tr-totals">${counts.map(g=>`<b data-timing="${g.players.length?g.key:'empty'}">${g.label} ${g.players.length}명</b>`).join('')}</div>
-   ${groups.map(g=>g.players.map(p=>`<div class="tr-reason">${timingLabel(p)}<b>${esc(p.name)}</b>${scoreCell(p)}<span>${reasonCell(p)}</span></div>`).join('')).join('')}
+   ${groups.map(g=>g.players.map(p=>`<div class="tr-reason">${timingLabel(p)}<b>${face(p)}${esc(p.name)}</b>${scoreCell(p)}<span>${reasonCell(p)}</span></div>`).join('')).join('')}
    <p class="tr-hint">현재 불만은 종합 등급이 ‘불만’인 선수만 집계합니다. 과거 불만과 요청은 선택한 저장본에 남은 사유입니다. 등급이나 부상 여부를 확인할 수 없거나 부상으로 사유가 가려지면 시점 판정을 보류합니다.</p>
   </div>`
  }

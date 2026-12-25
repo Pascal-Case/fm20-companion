@@ -192,6 +192,7 @@ fn send(web: &ICoreWebView2, data: &impl serde::Serialize) -> Result<()> {
 #[derive(serde::Deserialize)]
 #[serde(untagged)]
 enum Request {
+    Portrait(crate::faces::Request),
     Youth(youth::Request),
     Training(training_view::Request),
     Season(crate::analysis::Request),
@@ -241,6 +242,12 @@ fn settings_bridge(
             }
             if let Ok(request) = serde_json::from_str::<Request>(&json) {
                 let (channel, id) = match &request {
+                    Request::Portrait(r) => {
+                        if requests.try_send(Some(Request::Portrait(*r))).is_err() {
+                            let _ = send(&sender, &r.reply(None));
+                        }
+                        return Ok(());
+                    }
                     Request::Youth(_) => ("youth", None),
                     Request::Training(_) => ("training", None),
                     Request::Season(r) => ("season", Some(r.id())),
@@ -352,10 +359,32 @@ pub fn show(rx: &Receiver<Update>, dir: &Path, roster: mpsc::SyncSender<u64>) ->
         let (results, replies) = mpsc::channel();
         let settings_token = settings_bridge(&web, dir, requests.clone(), roster)?;
         let data_dir = dir.to_path_buf();
+        let graphics_folder = crate::documents().ok();
         let file_worker = std::thread::spawn(move || {
             let mut session = youth::Session::default();
-            while let Ok(Some(request)) = jobs.recv() {
+            let mut faces = crate::faces::Pack::default();
+            let interval = std::time::Duration::from_secs(5);
+            let mut next = std::time::Instant::now();
+            loop {
+                if std::time::Instant::now() >= next {
+                    if let Some(update) = graphics_folder
+                        .as_deref()
+                        .and_then(|path| faces.refresh(path))
+                        && results.send(update).is_err()
+                    {
+                        break;
+                    }
+                    next = std::time::Instant::now() + interval;
+                }
+                let request = match jobs
+                    .recv_timeout(next.saturating_duration_since(std::time::Instant::now()))
+                {
+                    Ok(Some(request)) => request,
+                    Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                    _ => break,
+                };
                 let result = match request {
+                    Request::Portrait(r) => r.reply(Some(&faces)),
                     Request::Youth(request) => {
                         let reply = session
                             .handle(request)

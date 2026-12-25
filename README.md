@@ -1,4 +1,4 @@
-# FM20 Companion 0.4.10-beta.6
+# FM20 Companion 0.4.10-beta.7
 
 [![Windows CI](https://github.com/Pascal-Case/fm20-companion/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Pascal-Case/fm20-companion/actions/workflows/ci.yml)
 [![베타 포함 최신 릴리스](https://img.shields.io/github/v/release/Pascal-Case/fm20-companion?include_prereleases&label=release)](https://github.com/Pascal-Case/fm20-companion/releases)
@@ -107,6 +107,14 @@ FM20 20.4.4의 2040 DB 중 확인된 국가 251개 항목의 고유번호와 평
 기본 대시보드는 Windows에서 확인한 글꼴을 사용합니다. 새 글꼴을 설치했다면 앱을 다시 실행하세요. 선택한 글꼴을 찾을 수 없으면 기본값으로 열립니다. 글꼴마다 글자 폭과 지원하는 문자가 달라서 일부 긴 이름은 줄여 표시될 수 있습니다. 설정 창의 버튼과 목록에는 기본 글꼴을 유지합니다.
 
 독립형 HTML은 브라우저에서 확인되는 일반적인 글꼴을 제안합니다. 브라우저의 로컬 저장소를 사용할 수 있으면 해당 HTML의 선택을 별도로 기억합니다. 앱에서 확인한 설치 글꼴 목록과 설정 파일은 내보내지 않습니다. `--classic` 기본 창은 기존 글꼴을 사용합니다.
+
+## 선수 사진
+
+선수단과 경기 기록, 훈련, 시즌 결산의 선수 비교, 지난 맞대결에서는 정면 사진을 표시합니다. 선수단 오른쪽 상세와 매치데이 선수 카드에는 유니폼 사진을 표시합니다. 선수단에서 이름을 누르면 큰 카드가 열립니다. **선수단 → 페이스팩 등록 선수**를 선택하면 내보낸 명단에 없더라도 세이브에 연결된 합류 예정 후보까지 볼 수 있습니다.
+
+FM 문서 폴더의 `Graphics/faces/<팩 이름>` 아래에 `profiles/<게임UID>.png`, `cutouts/<게임UID>.png`와 UTF-8 형식의 `players.csv`를 둡니다. CSV의 `선수명`, `게임UID`, `세이브내부ID` 열을 사용합니다. 설치 도구가 세이브 ID를 별도 관리하면 FM 문서 폴더 바로 아래 이름에 `Facepack`이 들어간 폴더의 `players.csv`에서 같은 선수명과 게임 UID를 대조합니다.
+
+설치 목록이 갱신되면 실행 중에도 자동으로 다시 읽습니다. 새 선수는 세이브와 명단을 읽어 해당 화면에 선수가 나타난 뒤 사진을 볼 수 있습니다. ID와 이름을 확인할 수 없거나 사진이 없으면 기존 표시를 유지합니다. 사진은 PC에서 읽기 전용으로 사용하며 프로그램, 이력 DB, HTML 내보내기에는 포함하지 않습니다.
 
 ## 경기 기록과 로고
 

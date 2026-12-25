@@ -33,6 +33,57 @@ function snapshot(n){
     save:{players,history:{matches,team_id:1}}}
 }
 
+const photo='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+test('Linked pack uses internal UID and name, reuses portraits, and cannot leak stale photos',async t=>{
+  const browser=await chromium.launch({executablePath:process.env.QA_BROWSER||undefined})
+  t.after(()=>browser.close())
+  const p=await browser.newPage({viewport:{width:900,height:640},offline:true})
+  const errors=[]
+  p.on('pageerror',e=>errors.push(e.message))
+  p.setDefaultTimeout(4000)
+  await p.setContent(page)
+  const load=v=>p.evaluate(v=>receive(v),v)
+  const el=s=>p.locator(s)
+  const data=snapshot(2)
+  data.save.players.push({name:'Future',uid:5,ca:130,pa:170,identity:{baseline:false,relation:'future_link_candidate'}})
+  await p.evaluate(()=>{
+    window.chrome??={}
+    window.requests=[]
+    window.chrome.webview={postMessage:v=>window.requests.push(v)}
+  })
+  await load(data)
+  await el('[data-page=players]').click()
+  assert.equal(await el('#count').textContent(),'3')
+  const faces={1:{name:'가나다',cutout:photo},2:{name:'Wrong',cutout:photo},5:{name:'Future',cutout:photo}}
+  await load({face_revision:1,faces})
+  assert.equal(await el('#table fm-face img').count(),1)
+  assert.equal(await el('[data-select="uid-2"] img').count(),0)
+  await el('#group').selectOption('faces')
+  assert.equal(await el('#count').textContent(),'2')
+  await el('tr[data-select="uid-5"] td').nth(1).click()
+  await p.waitForFunction(()=>window.requests.some(r=>r.portrait===5))
+  assert.match(await el('#player .bio').innerText(),/합류 예정 후보/)
+  await load({face_revision:1,portrait:5,data:photo})
+  await el('.bio img').waitFor()
+  await el('#profileName').click()
+  await el('#mdCard img').waitFor()
+  assert.equal(await el('.md-jersey').isVisible(),false)
+  assert.equal(await p.evaluate(()=>window.requests.filter(r=>r.portrait===5).length),1)
+  await el('#mdNext').click()
+  await p.waitForFunction(()=>window.requests.some(r=>r.portrait===1))
+  await load({face_revision:2,faces:{1:faces[1]}})
+  await load({face_revision:1,portrait:1,data:photo})
+  assert.equal(await el('#mdCard img').count(),0)
+  assert.ok(await el('.md-jersey').isVisible())
+  await el('#mdClose').click()
+  await el('[data-page=match]').click()
+  await el('[data-detail=lineup]').click()
+  assert.equal(await el('#sheet button[data-player] img').count(),1)
+  await load({face_revision:3,faces:{}})
+  assert.equal(await el('#sheet button[data-player] img').count(),0)
+  assert.deepEqual(errors,[])
+})
+
 test('Roster warnings stay local, dismiss per export and only send a confirmed offer ID',async t=>{
   const browser=await chromium.launch({executablePath:process.env.QA_BROWSER||undefined})
   t.after(()=>browser.close())
@@ -1254,8 +1305,11 @@ test('Rematch keeps the pitch balanced, names accessible and pressure stats cons
   const longName='Román de la Peña <Example> & A Very Long Surname'
   for(const index of [0,15])data.save.history.matches[index].lineup[5].name=longName
   const p=await rematchPage(t,data),get=s=>p.locator(s)
+  const faces=Object.fromEntries(data.save.history.matches[0].lineup.map(a=>[a.uid,{name:a.name,cutout:photo}]))
+  await p.evaluate(faces=>receive({face_revision:1,faces}),faces)
   await p.emulateMedia({reducedMotion:'reduce'})
   await get('#openRematch').click()
+  assert.equal(await get('.rm-pitch button:visible img').count(),11)
   const layout=()=>get('.rm-pitch').evaluate(field=>{
     const bounds=field.getBoundingClientRect()
     const visible=[...field.querySelectorAll('button:not([hidden])')]

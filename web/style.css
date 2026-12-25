@@ -223,6 +223,16 @@ td button{font-weight:650;color:var(--ink)}
 #table{flex:1}
 #player{border-left:1px solid var(--border);background:var(--side)}
 .bio{padding:20px 22px;background:var(--pitch);color:var(--ink)}
+fm-face{display:none;pointer-events:none}
+fm-face:not(:empty){display:inline-block;vertical-align:middle;width:30px;height:30px;margin-right:8px;flex:none}
+fm-face img{display:block;width:100%;height:100%;object-fit:contain}
+.compact fm-face:not(:empty){width:26px;height:26px;margin-right:6px}
+.bio-heading{display:flex;align-items:center;gap:14px;min-width:0}
+.bio-heading>div{min-width:0}
+.bio-heading fm-face[profile]:not(:empty){width:clamp(74px,7.2vw,106px);height:auto;aspect-ratio:1;margin:0;overflow:hidden;border-radius:8px;box-shadow:0 0 0 1px #fff2}
+.bio-heading fm-face[profile]:not(:empty)+div #profileName span{display:table;margin:6px 0 0;font-size:12px;padding:2px 6px}
+.bio-heading:has(img) h2{font-size:clamp(17px,1.55vw,22px);line-height:1.15;letter-spacing:-.025em}
+.bio-heading:has(img) p{font-size:12px;line-height:1.35}
 .bio h2{overflow-wrap:anywhere}
 .bio p{font-size:13px;margin-top:7px;color:var(--text)}
 .ability{display:flex;gap:30px;margin-top:18px;font-size:12px;color:var(--text)}
@@ -273,6 +283,10 @@ td button{min-height:32px;max-width:100%;overflow:hidden;text-overflow:ellipsis;
 th button{width:100%;min-height:34px}
 #table td:first-child button{min-width:min(145px,19vw);white-space:normal;line-height:1.25}
 #sheet td:first-child button{max-width:180px}
+#table button[data-select]:has(img),#sheet td button[data-player]:has(img){display:flex;align-items:center;text-align:left;white-space:normal;line-height:1.2}
+#table button[data-select]:has(img){width:100%}
+#sheet td button[data-player]:has(img){min-width:130px}
+#table button[data-select]:has(img):after{padding-left:4px;color:var(--accent)}
 #sheet>.scroll{scroll-padding-top:32px}
 #table th:has(button){padding-block:3px}
 #table tr[aria-selected=true] td:first-child button{font-weight:750}

@@ -5,6 +5,7 @@ mod capture;
 mod dashboard;
 mod details;
 mod events;
+mod faces;
 mod fixtures;
 mod fonts;
 mod formation;

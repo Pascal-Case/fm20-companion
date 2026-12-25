@@ -157,7 +157,7 @@ const MatchAnalysis = (() => {
     return names
   }
 
-  function players(squad, save, scope) {
+  function players(squad, save, scope, includeLinked=false) {
     const html = squad?.players || []
     const byName = uniqueNames(save?.players || [], 'name')
     const byLabel = uniqueNames(html, '이름')
@@ -178,6 +178,16 @@ const MatchAnalysis = (() => {
       }
       roster.push(profile)
       if (uid != null) byUid.set(uid, profile)
+    }
+    // Optional gallery rows come from the save, and must not be counted
+    // as members of the exported squad or matched using a name alone.
+    if (includeLinked) for (const p of save?.players || []) {
+      if (p.identity?.baseline !== false || !validId(p.uid) || byUid.has(p.uid)) continue
+      const profile = {key:playerKey(p.uid), uid:p.uid, name:p.name, entries:[],
+        ca:p.ca, pa:p.pa, linked:p.identity.relation,
+        change:p.previous_ca!=null ? p.ca-p.previous_ca : null}
+      byUid.set(p.uid, profile)
+      roster.push(profile)
     }
     const inRange = new Set(scope.recent)
     for (const g of scope.history) {

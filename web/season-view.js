@@ -154,8 +154,9 @@ const Season = (() => {
    .map(([id,name])=>[id,`${name} · ${id}`])
   if(!names.has(state.player))state.player=options[0]?.[0]||''
   if(!names.has(state.second)||state.second===state.player)state.second=''
-  return `<div class="sn-players">${select('player','선수',options)}
-   ${select('second','함께 비교',[['','한 명만 비교'],...options.filter(([id])=>id!==state.player)])}</div>`
+  const label=(text,id)=>face({uid:Number(id),name:names.get(id)})+text
+  return `<div class="sn-players">${select('player',label('선수',state.player),options)}
+   ${select('second',label('함께 비교',state.second),[['','한 명만 비교'],...options.filter(([id])=>id!==state.player)])}</div>`
  }
  function table(label,heads,body){
   return `<div class="sn-scroll" tabindex="0" role="region" aria-label="${label}"><table>

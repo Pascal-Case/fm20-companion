@@ -156,7 +156,7 @@ const Matchday=(()=>{
    tilt.innerHTML=`<span class="md-flipper">
     <span class="md-plastic">
       <span class="md-collect-head"><b>${tag}</b>${club}</span>
-      ${jersey(roleLabel)}
+      ${face(a||profile,true)}${jersey(roleLabel)}
       <strong class="md-collect-name ${nameSize}">${esc(name)}</strong>
       <span class="md-collect-line" title="${line}">${line}</span>
       <span class="md-card-stats">${stats.map(([k,v])=>`<span>${k}<b>${v}</b></span>`).join('')}</span>

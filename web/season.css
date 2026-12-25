@@ -35,6 +35,8 @@
 .sn-compare tr:has(button:enabled){cursor:pointer}
 .sn-players{margin:10px 0;gap:16px}
 .sn-players select{max-width:260px}
+.sn-players fm-face:not(:empty){margin:0}
+.sn-players label:has(img){display:flex;align-items:center;flex-wrap:wrap;gap:5px}
 .sn-scroll{overflow:auto;border-block:1px solid var(--border)}
 .season .muted{margin:8px 0}
 .season table{font-size:14px}
