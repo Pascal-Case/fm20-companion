@@ -168,7 +168,13 @@ fn read(reader: &mut Option<capture::Reader>, confirm: bool) -> Result<capture::
     );
     Ok(f)
 }
-fn collect(dir: &Path, tx: mpsc::Sender<Update>, once: bool, stop: &AtomicBool) -> Result<()> {
+fn collect(
+    dir: &Path,
+    tx: mpsc::Sender<Update>,
+    once: bool,
+    stop: &AtomicBool,
+    roster: mpsc::Receiver<u64>,
+) -> Result<()> {
     let _apt = capture::Apartment::init()?;
     let folder = documents()?;
     let mut src = sources::Sources::open(dir);
@@ -189,7 +195,7 @@ fn collect(dir: &Path, tx: mpsc::Sender<Update>, once: bool, stop: &AtomicBool) 
         if stop.load(Ordering::Acquire) {
             break;
         }
-        src.refresh(dir, &folder, once);
+        src.refresh(dir, &folder, once, roster.try_recv().ok());
         // Let a cached squad or a completed save analysis reach the UI before
         // a slow full-window OCR call. No screen freshness is implied here.
         if !once
@@ -264,7 +270,7 @@ fn collect(dir: &Path, tx: mpsc::Sender<Update>, once: bool, stop: &AtomicBool) 
             }
         }
         if !once && src.job_finished() {
-            src.refresh(dir, &folder, false);
+            src.refresh(dir, &folder, false, roster.try_recv().ok());
             r.sources = src.state.clone();
         }
         let mut trends = None;
@@ -405,17 +411,18 @@ fn run() -> Result<()> {
     }
     let _writer = lock(&dir)?;
     let (tx, rx) = mpsc::channel();
+    let (roster_tx, roster_rx) = mpsc::sync_channel(1);
     let stopped = Arc::new(AtomicBool::new(false));
     if std::env::args().any(|s| s == "--once") {
-        return collect(&dir, tx, true, &stopped);
+        return collect(&dir, tx, true, &stopped, roster_rx);
     }
     let target = dir.clone();
     let stop = stopped.clone();
-    let worker = thread::spawn(move || collect(&target, tx, false, &stop));
+    let worker = thread::spawn(move || collect(&target, tx, false, &stop, roster_rx));
     let ui_result = if std::env::args().any(|s| s == "--classic") {
         ui::show(rx, &dir)
     } else {
-        dashboard::show(&rx, &dir).or_else(|e| {
+        dashboard::show(&rx, &dir, roster_tx).or_else(|e| {
             let _ = std::fs::write(dir.join("dashboard-error.log"), format!("{e:#}"));
             ui::show(rx, &dir)
         })

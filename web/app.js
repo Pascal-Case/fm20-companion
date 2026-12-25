@@ -106,6 +106,7 @@ function rememberMatch(){
 }
 
 function receive(v){
+ if(v.roster_busy){rosterAction='busy';updateRosterNotice();return}
  if('season' in v)return Season.receive(v.season)
  if('training' in v)return Training.receive(v.training)
  if('youth' in v)return Youth.receive(v.youth)
@@ -165,7 +166,8 @@ function status(){
  const source=seasonOrigin?.live?'직접 선택 · '+save.source:page==='season'?Season.source():null
  write($('source'),source||`${s?.save_status||'저장 기준'}   ${ts(save?.file_modified_unix_ms)}   ·   ${save?.players?.length??0}명 연결   ·   ${save?.history?games.length+'경기':'경기 분석 대기'}`)
  write($('timing'),offline?'오프라인 분석':`${c.board}   ·   화면 확인 ${ts(r?.last_success_unix_ms)}`)
- const warnings=[...(source?[]:[notice,s?.html_warning,r?.history_error,save?.history?.warning,s?.save_status?.includes('보류')?s.save_status:null]), c.stale?'화면 갱신이 지연되고 있습니다. 마지막 관측값을 표시합니다.':''].filter(Boolean)
+ const warnings=[...(source?[]:[notice,r?.history_error,save?.history?.warning,s?.save_status?.includes('보류')?s.save_status:null]), c.stale?'화면 갱신이 지연되고 있습니다. 마지막 관측값을 표시합니다.':''].filter(Boolean)
+ if(page==='players')updateRosterNotice()
  const hideWarning=warnings.length===0
  if($('warning').hidden!==hideWarning)$('warning').hidden=hideWarning
  write($('warning'),warnings.join('   ·   '))
@@ -512,6 +514,46 @@ function form(){
 
 const columns=[['name','선수'],['position','포지션'],['ca','CA'],['change','직전 대비'],['pa','PA'],['named','명단'],['starts','선발'],['subs','교체'],['goals','골'],['assists','도움']]
 const smallTable=matchMedia('(max-width:1060px)')
+let rosterNoticeKey='', rosterAction=''
+function updateRosterNotice(){
+ const box=$('rosterNotice')
+ if(!box)return
+ const s=statusData?.sources
+ const warning=!offline&&!seasonOrigin?.live&&s?.html_warning
+ const offer=warning&&window.chrome?.webview&&s.html_offer
+ const key=warning?JSON.stringify([s.html_revision,s.html_file,s.html_modified_unix_ms,warning,offer?.id]):''
+ if(key!==rosterNoticeKey){rosterAction='';rosterNoticeKey=key}
+ box.hidden=!warning||rosterAction==='dismissed'
+ $('showRosterNotice').hidden=!warning||!box.hidden
+ if(box.hidden)return
+ const confirming=rosterAction==='confirm'
+ const sending=rosterAction==='sending'
+ const prompt=confirming&&offer
+  ?`${offer.file} 전체 ${offer.players}명으로 기존 ${squad?.players?.length??0}명을 교체할까요? 이 파일이 전체 명단일 때만 적용하세요.`
+  :rosterAction==='busy'?'명단 교체 요청을 보내지 못했습니다. 잠시 후 다시 시도하세요.':warning
+ write($('rosterText'),prompt)
+ const apply=$('applyRoster')
+ apply.hidden=!offer
+ apply.disabled=sending
+ write(apply,sending?'교체 중…':confirming?'교체 확정':'최신 전체 명단으로 교체')
+ $('dismissRoster').disabled=sending
+ write($('dismissRoster'),confirming?'취소':'닫기')
+}
+function rosterCommand(id){
+ const offer=statusData?.sources?.html_offer
+ if(id==='dismissRoster')rosterAction=rosterAction==='confirm'?'':'dismissed'
+ else if(id==='showRosterNotice')rosterAction=''
+ else if(offer&&!offline&&!seasonOrigin?.live&&window.chrome?.webview){
+  if(rosterAction==='confirm'){
+   rosterAction='sending'
+   try{window.chrome.webview.postMessage({replace_roster:offer.id})}
+   catch{rosterAction='busy'}
+  }else rosterAction='confirm'
+ }
+ updateRosterNotice()
+ if(rosterAction==='dismissed')focusControl($('showRosterNotice'))
+ if(id==='showRosterNotice')focusControl($('dismissRoster'))
+}
 const sortIcon='<svg width="10" height="9" viewBox="0 0 10 9" aria-hidden="true"><path fill="currentColor" d="M0 2L5 8L10 2"/></svg>'
 function players(){
  const groups=[['','현재 명단'],['named','기간 내 경기 명단'],['team','주요 팀'],['changed','기량 변동'],['played','기간 내 출전'],['prospect','21세 이하']]
@@ -520,7 +562,10 @@ function players(){
  <select id="group" aria-label="선수 필터">${groups.map(([k,t])=>`<option value="${k}" ${group===k?'selected':''}>${t}</option>`).join('')}</select></div>
  <div class="hint"><span id="rangeHint"></span><br><span id="abilityHint"></span>
  ${!offline && window.chrome?.webview?'<button id="openYouth" aria-haspopup="dialog" aria-controls="youthDialog">유망주 생성 조정</button>':''}
+ <button id="showRosterNotice" aria-controls="rosterNotice" hidden>명단 알림 보기</button>
  <button id="moreColumns">다른 열 보기 →</button></div>
+ <div id="rosterNotice" hidden><span id="rosterText" role="status"></span>
+ <button id="applyRoster" hidden>최신 전체 명단으로 교체</button><button id="dismissRoster">닫기</button></div>
  <div class="scroll" id="table" tabindex="-1"></div></section><aside id="player" tabindex="-1"></aside>`
  updateHint()
  playerTable()
@@ -905,6 +950,7 @@ document.addEventListener('click',e=>{
  if(d.tr)return Training.click(b)
  if(d.page)return navigate(d.page)
  if(b.id==='openYouth')return Youth.open()
+ if(['applyRoster','dismissRoster','showRosterNotice'].includes(b.id))return rosterCommand(b.id)
  if(b.id==='openMatchday'||b.id==='profileName'){
   GoalReplay.close(false)
   return Matchday.open(view.fixture,games,b.id==='profileName'?selectedRow?.p:null,b)

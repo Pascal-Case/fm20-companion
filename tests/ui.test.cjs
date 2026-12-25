@@ -33,6 +33,71 @@ function snapshot(n){
     save:{players,history:{matches,team_id:1}}}
 }
 
+test('Roster warnings stay local, dismiss per export and only send a confirmed offer ID',async t=>{
+  const browser=await chromium.launch({executablePath:process.env.QA_BROWSER||undefined})
+  t.after(()=>browser.close())
+  const p=await browser.newPage({viewport:{width:760,height:540},offline:true})
+  const errors=[]
+  p.on('pageerror',e=>errors.push(e.message))
+  p.setDefaultTimeout(3000)
+  await p.setContent(page)
+  await p.evaluate(()=>{
+    window.chrome??={}
+    window.sent=[]
+    window.chrome.webview={postMessage:v=>window.sent.push(v)}
+  })
+  const load=v=>p.evaluate(v=>receive(v),v)
+  const el=s=>p.locator(s)
+  const click=s=>el(s).first().click()
+  await load(snapshot(2))
+  const r={state:'collecting',sampled_unix_ms:Date.now(),history_error:'history error',
+    sources:{html_revision:1,html_warning:'과거 명단 <img src=x>',html_file:'old.html'}}
+  await load(r)
+  assert.equal(await el('#warning').innerText(),'history error')
+  await click('[data-page=season]')
+  assert.doesNotMatch(await el('#warning').innerText(),/과거 명단/)
+  await click('[data-page=players]')
+  await p.evaluate(()=>{window.sent=[]})
+  assert.match(await el('#rosterText').innerText(),/과거 명단 <img/)
+  assert.equal(await el('#rosterNotice img').count(),0)
+  assert.ok(await el('#applyRoster').isHidden())
+  await click('#dismissRoster')
+  await load(r)
+  await click('[data-page=match]')
+  await click('[data-page=players]')
+  assert.ok(await el('#rosterNotice').isHidden())
+  await click('#showRosterNotice')
+  assert.ok(await el('#rosterNotice').isVisible())
+  await click('#dismissRoster')
+  r.sources={html_revision:2,html_warning:'일부 명단',html_offer:{id:2,file:'<new>.html',players:2}}
+  await load(r)
+  assert.ok(await el('#rosterNotice').isVisible())
+  await click('#applyRoster')
+  assert.match(await el('#rosterText').innerText(),/<new>.html.*2명.*3명/)
+  await click('#dismissRoster')
+  assert.deepEqual(await p.evaluate(()=>window.sent),[])
+  await click('#applyRoster')
+  r.sources.html_revision=3
+  r.sources.html_offer.id=3
+  await load(r)
+  assert.match(await el('#applyRoster').innerText(),/최신 전체/)
+  await p.setViewportSize({width:390,height:630})
+  await click('#applyRoster')
+  assert.ok(await p.evaluate(()=>document.body.scrollWidth<=innerWidth))
+  await click('#applyRoster')
+  assert.ok(await el('#applyRoster').isDisabled())
+  assert.deepEqual(await p.evaluate(()=>window.sent),[{replace_roster:3}])
+  await load({roster_busy:true})
+  assert.ok(await el('#applyRoster').isEnabled())
+  await load({...r,sources:{}})
+  assert.ok(await el('#rosterNotice').isHidden())
+  assert.equal(await el('#warning').innerText(),'history error')
+  await load({...snapshot(2),static:true})
+  await load(r)
+  assert.ok(await el('#rosterNotice').isHidden())
+  assert.deepEqual(errors,[])
+})
+
 test('Dashboard keyboard, snapshot and layout regressions',async t=>{
   const browser=await chromium.launch({executablePath:process.env.QA_BROWSER||undefined})
   t.after(()=>browser.close())

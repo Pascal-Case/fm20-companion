@@ -197,12 +197,19 @@ enum Request {
     Season(crate::analysis::Request),
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReplaceRoster {
+    replace_roster: u64,
+}
+
 // The embedded page can send a font choice or a typed request.
 // It cannot supply file paths or patch locations.
 fn settings_bridge(
     web: &ICoreWebView2,
     dir: &Path,
     requests: mpsc::SyncSender<Option<Request>>,
+    roster: mpsc::SyncSender<u64>,
 ) -> Result<i64> {
     let families = fonts::installed();
     let selected = fonts::load(dir, &families);
@@ -226,6 +233,12 @@ fn settings_bridge(
                 args.WebMessageAsJson(&mut payload)?;
             }
             let json = webview2_com::take_pwstr(payload);
+            if let Ok(request) = serde_json::from_str::<ReplaceRoster>(&json) {
+                if roster.try_send(request.replace_roster).is_err() {
+                    let _ = send(&sender, &serde_json::json!({"roster_busy":true}));
+                }
+                return Ok(());
+            }
             if let Ok(request) = serde_json::from_str::<Request>(&json) {
                 let (channel, id) = match &request {
                     Request::Youth(_) => ("youth", None),
@@ -258,7 +271,7 @@ fn settings_bridge(
     Ok(token)
 }
 
-pub fn show(rx: &Receiver<Update>, dir: &Path) -> Result<()> {
+pub fn show(rx: &Receiver<Update>, dir: &Path, roster: mpsc::SyncSender<u64>) -> Result<()> {
     unsafe {
         CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
         let _com = Apartment;
@@ -337,7 +350,7 @@ pub fn show(rx: &Receiver<Update>, dir: &Path) -> Result<()> {
         // WebView thread, serialized and isolated from the collector.
         let (requests, jobs) = mpsc::sync_channel(4);
         let (results, replies) = mpsc::channel();
-        let settings_token = settings_bridge(&web, dir, requests.clone())?;
+        let settings_token = settings_bridge(&web, dir, requests.clone(), roster)?;
         let data_dir = dir.to_path_buf();
         let file_worker = std::thread::spawn(move || {
             let mut session = youth::Session::default();
@@ -412,6 +425,11 @@ mod tests {
 
     #[test]
     fn accepts_only_typed_local_requests() {
+        assert!(serde_json::from_str::<ReplaceRoster>(r#"{"replace_roster":17}"#).is_ok());
+        assert!(serde_json::from_str::<ReplaceRoster>(r#"{"replace_roster":"x.html"}"#).is_err());
+        assert!(
+            serde_json::from_str::<ReplaceRoster>(r#"{"replace_roster":17,"path":"x"}"#).is_err()
+        );
         for request in [
             serde_json::json!({"youth":"preview"}),
             serde_json::json!({"training":"list"}),

@@ -1,4 +1,4 @@
-# FM20 Companion 0.4.10-beta.5
+# FM20 Companion 0.4.10-beta.6
 
 [![Windows CI](https://github.com/Pascal-Case/fm20-companion/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Pascal-Case/fm20-companion/actions/workflows/ci.yml)
 [![베타 포함 최신 릴리스](https://img.shields.io/github/v/release/Pascal-Case/fm20-companion?include_prereleases&label=release)](https://github.com/Pascal-Case/fm20-companion/releases)
@@ -47,6 +47,14 @@ Windows x64에서 PowerShell 7, Rust stable(2024 에디션 및 rustfmt 포함), 
 2. Windows 문서 폴더 아래 `Sports Interactive\Football Manager 2020`에 명단을 `.html` 또는 `.htm`으로 저장하고, 같은 경력의 로컬 세이브를 그 아래 `games` 폴더에 저장합니다.
 3. 앱을 실행하고 오른쪽 위 연결 상태에서 선택된 파일과 갱신 시각을 확인합니다. 가장 최근에 수정한 로컬 세이브를 우선하므로 여러 경력이 있다면 파일명을 확인하세요.
 4. 경기가 끝나면 FM에서 게임을 저장합니다. 새 저장본을 읽은 뒤 경기 분석이 갱신됩니다. 영입이나 이적으로 명단이 바뀌면 HTML도 다시 내보내세요.
+
+### 선수단 명단 갱신
+
+명단이 줄거나 기존 명단과 일치하는 이름이 75% 미만이면, 최신 세이브에서 두 명단을 같은 구단으로 식별하는지 확인합니다. 기존 명단에서 해당 구단의 1군·다른 선수단·임대 중으로 추정되는 선수가 5명 이상이고 그중 90% 이상이 새 HTML에도 있으면 자동으로 교체합니다. 선수 ID와 출생 연도로 대조하며 이적 등으로 구단 연결이 사라진 선수는 기준에서 뺍니다.
+
+일부 명단일 수 있으면 **선수단** 탭에서 파일명과 인원수를 확인하세요. 전체 명단을 내보낸 게 맞으면 **최신 전체 명단으로 교체 → 교체 확정**을 누릅니다. 선택이 바뀌면 새 명단을 다시 확인해야 합니다. 파일이 더 오래됐거나 동일 구단인지 확인할 수 없으면 기존 명단을 유지하며 교체 버튼은 표시하지 않습니다.
+
+**닫기**로 같은 알림을 현재 실행 중에 숨길 수 있습니다. **명단 알림 보기**로 다시 열거나 새 HTML을 내보내세요. 명단 알림을 닫아도 경기 분석과 세이브 수집은 계속됩니다.
 
 ## 유망주 생성 조정 (실험 기능)
 

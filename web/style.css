@@ -214,6 +214,12 @@ td button{font-weight:650;color:var(--ink)}
 .search{margin-left:auto;gap:6px;width:clamp(148px,16vw,244px);color:var(--muted)}
 .search input{width:100%;min-width:0;border:0;background:transparent;color:var(--ink)}
 .hint{padding:5px 24px 15px}
+#rosterNotice:not([hidden]){display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;background:var(--warn);color:var(--focus);font-size:13px;padding:8px clamp(10px,1.6vw,24px);max-height:25vh;overflow:auto;flex-shrink:0}
+#rosterText{flex:1 1 245px;min-width:0}
+#rosterNotice button,#showRosterNotice{font-weight:650;padding:4px}
+#applyRoster{color:var(--ink);text-decoration:underline;text-underline-offset:3px}
+#showRosterNotice{color:var(--focus);margin-left:6px}
+#rosterNotice button:hover,#showRosterNotice:hover{text-decoration:underline;text-underline-offset:3px}
 #table{flex:1}
 #player{border-left:1px solid var(--border);background:var(--side)}
 .bio{padding:20px 22px;background:var(--pitch);color:var(--ink)}
