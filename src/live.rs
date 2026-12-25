@@ -209,6 +209,15 @@ pub fn recognize(frame: &Frame, squad: Option<&Squad>) -> Live {
     let has = |q: &str| header.contains(q);
     let board = frame.board.as_ref();
     live.kind = if let Some(b) = board {
+        // The review screen can leave the score in place and replace just
+        // the clock. Other header text can mention the end during play.
+        let end_at_clock = !b.paused
+            && b.clock.is_none()
+            && frame.lines.iter().any(|l| {
+                (20..106).contains(&l.x)
+                    && (12..42).contains(&l.y)
+                    && l.text.split_whitespace().collect::<String>() == "경기종료"
+            });
         if b.shifted && has("경기종료") {
             "finished"
         } else if has("승부차기") {
@@ -217,6 +226,8 @@ pub fn recognize(frame: &Frame, squad: Option<&Squad>) -> Live {
             "half_time"
         } else if has("리플레이") || has("다시보기") {
             "replay"
+        } else if end_at_clock {
+            "finished"
         } else if b.paused {
             "paused"
         } else if b.clock.is_some() && has("연장") {
@@ -410,6 +421,45 @@ mod tests {
         assert_eq!(data.score_candidate.as_deref(), Some("2 - 0"));
         assert_eq!(data.clock_candidate.as_deref(), Some("53:45"));
         assert_eq!(data.stats.len(), 1);
+    }
+    #[test]
+    fn unshifted_board_requires_the_end_label_at_the_clock() {
+        let mut f = Frame {
+            width: 1920,
+            height: 1080,
+            captured_ms: 1,
+            words: vec![],
+            lines: vec![Line {
+                x: 38,
+                y: 24,
+                text: "경기 종료".into(),
+            }],
+            board: Some(Board {
+                home: "Blue".into(),
+                away: "Red".into(),
+                home_goals: 2,
+                away_goals: 0,
+                clock: None,
+                paused: false,
+                shifted: false,
+            }),
+        };
+        assert_eq!(recognize(&f, None).kind, "finished");
+        f.lines[0].text = "경기종료".into();
+        assert_eq!(recognize(&f, None).kind, "finished");
+        f.lines.push(line("다시 보기", 75));
+        assert_eq!(recognize(&f, None).kind, "replay");
+        f.lines.pop();
+        f.board.as_mut().unwrap().clock = Some("89:59".into());
+        assert_eq!(recognize(&f, None).kind, "playing");
+        f.board.as_mut().unwrap().clock = None;
+        f.lines[0].text = "경기 종료 예정".into();
+        assert_eq!(recognize(&f, None).kind, "unconfirmed");
+        f.lines[0].text = "경기 종료".into();
+        f.lines[0].x = 680;
+        assert_eq!(recognize(&f, None).kind, "unconfirmed");
+        f.board.as_mut().unwrap().shifted = true;
+        assert_eq!(recognize(&f, None).kind, "finished");
     }
     #[test]
     fn stats_require_pairs_on_same_row() {
