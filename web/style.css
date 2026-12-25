@@ -622,28 +622,67 @@ button.phase[aria-pressed=true] b{color:var(--accent)}
 #fontDialog::backdrop,#youthDialog::backdrop{background:rgb(3 10 20 / 68%)}
 #openYouth{margin-left:8px;padding:4px;color:var(--accent);font-weight:650}
 #openYouth:hover{text-decoration:underline;text-underline-offset:3px}
-#youthDialog{margin:auto;width:min(570px,calc(100% - 24px));max-height:calc(100dvh - 24px);padding:22px 24px 18px;border-radius:12px;border:1px solid var(--edge);background:var(--side);color:var(--text);font:14px/1.55 var(--system-font);box-shadow:0 20px 60px #0006}
-.youth-head,.youth-settings,.youth-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-.youth-head small{color:var(--focus)}
-#youthSource{font-size:13px;color:var(--muted);margin:4px 0 12px;overflow-wrap:anywhere}
-.youth-settings{margin:16px 0 10px;font-weight:650}
-#youthRate{min-width:85px}
-#youthCount{margin-left:auto;color:var(--accent);font-size:13px}
-.youth-list{max-height:clamp(105px,calc(100dvh - 394px),248px);overflow:auto;border:1px solid var(--border);border-radius:6px;margin-bottom:8px}
-.youth-list td,.youth-list th{padding-block:6px}
-.youth-list td:first-child{white-space:normal}
-.youth-list td:last-child{color:var(--accent);font-weight:650}
-.youth-note,#youthStatus:not(:empty){margin-top:12px;font-size:13px}
+#youthDialog{margin:auto;width:min(760px,calc(100% - 24px));max-width:none;max-height:calc(100dvh - 24px);padding:22px 24px 18px;border-radius:12px;border:1px solid var(--edge);background:var(--side);color:var(--text);font:14px/1.5 var(--system-font);font-variant-numeric:tabular-nums;box-shadow:0 20px 60px #0006}
+#youthDialog[open],#youthOptions:not([hidden]){display:flex;flex-direction:column}
+#youthOptions{min-height:0}
+.youth-head,.youth-settings,.youth-actions,.youth-filter{display:flex;align-items:center;gap:8px 12px;flex-wrap:wrap}
+.youth-head,.youth-filter{justify-content:space-between}
+#youthApplied{font-size:14px;color:var(--accent)}
+#youthSource{font-size:13px;color:var(--muted);margin:4px 0 14px;overflow-wrap:anywhere}
+.youth-settings{font-weight:650;padding-top:14px;border-top:1px solid var(--border)}
+#youthDialog input:not([type=checkbox]){background:var(--base);color:var(--ink);border:1px solid var(--edge);border-radius:5px;padding:5px 8px}
+#youthDialog input[type=number]{width:74px;text-align:center}
+#youthDialog input[type=number]:invalid,#youthDialog input[aria-invalid=true]{border-color:var(--away)}
+#youthDialog input:focus-visible{outline:2px solid var(--accent);outline-offset:0}
+#youthHint{margin-top:7px}
+.youth-filter{margin:14px 0 8px;font-size:13px}
+#youthSearch{width:min(220px,100%)}
+.youth-filter label{display:flex;align-items:center;gap:5px;cursor:pointer}
+#youthChanged{accent-color:var(--accent);margin:0;width:15px;height:15px}
+#youthCount{margin-left:auto;color:var(--accent);font-weight:650}
+.youth-list{height:clamp(128px,49dvh,480px);min-height:120px;overflow:auto;border:1px solid var(--border);border-radius:7px;scroll-padding-top:36px}
+.youth-list td,.youth-list th{padding:5px 8px}
+.youth-list th{padding-block:8px}
+.youth-list td:first-child,.youth-list th:first-child{padding-left:14px;white-space:normal;min-width:95px;width:35%}
+.youth-list td:nth-child(2),.youth-list td:nth-child(5),.youth-locked{color:var(--muted)}
+.youth-list td:nth-child(3){font-weight:700}
+.youth-list .youth-dirty{background:color-mix(in srgb,var(--selected) 55%,transparent)}
+.youth-list .youth-dirty td:nth-child(5){color:var(--accent);font-weight:650}
+.youth-list tr:focus-within{background:var(--hover)}
+.youth-list td button{font-size:12px;margin:auto;padding:0 7px;color:var(--accent)}
+.youth-list td button:disabled{color:var(--muted)}
+.youth-list td button:enabled:hover{text-decoration:underline}
+#youthEmpty{text-align:center;color:var(--muted);padding:24px 0}
+.youth-note,#youthStatus:not(:empty){margin-top:9px;font-size:13px}
 #youthStatus{color:var(--focus);overflow-wrap:anywhere}
-.youth-actions{justify-content:flex-end;margin-top:18px}
-.youth-actions button{background:var(--field);font-weight:650;padding:9px 14px;border-radius:6px}
-.youth-actions button:hover:enabled{background:var(--hover)}
+.youth-actions{justify-content:flex-end;margin-top:16px}
+.youth-actions button,.youth-settings button{background:var(--field);font-weight:650;padding:8px 13px;border-radius:6px;font-size:13px}
+.youth-actions button:hover:enabled,.youth-settings button:hover:enabled{background:var(--edge)}
+#youthApply{background:var(--selected);color:var(--accent)}
+#youthApply:hover:enabled{background:var(--edge);color:var(--ink)}
+#youthReset{margin-left:auto}
+#youthUndo{margin-right:auto}
 #youthCopy{background:var(--accent);color:var(--base)}
+#youthCopy:disabled{background:var(--field);color:var(--muted)}
 #youthCopy:hover:enabled{background:#94f3e0}
 #youthCopy:focus-visible{outline-color:var(--ink);outline-offset:2px}
-@media(max-height:580px),(max-width:560px){
+@media(max-height:580px),(max-width:600px){
  #youthDialog{padding:14px;font-size:13px}
- .youth-settings,.youth-actions{margin-top:10px}
+ .youth-settings,.youth-actions,.youth-filter{gap:6px}
+ .youth-settings{padding-top:8px}
+ .youth-filter,.youth-actions{margin-top:8px}
+ #youthSource{margin-bottom:8px}
+ .youth-actions button,.youth-settings button{padding:7px 9px}
+}
+@media(max-width:540px){
+ #youthDialog{padding:10px;width:calc(100% - 12px)}
+ #youthDialog h2{font-size:18px}
+ #youthSearch{width:42%}
+ .youth-list td,.youth-list th{padding:4px 3px}
+ .youth-list td:first-child,.youth-list th:first-child{min-width:54px;padding-left:6px;width:auto}
+ .youth-list td button{padding:0 3px}
+ #youthDialog input[type=number]{width:56px;padding:4px}
+ .youth-list td:nth-child(2),.youth-list td:nth-child(3),.youth-list td:nth-child(5){min-width:32px}
 }
 .font-head,.font-actions,.font-search,#fontPreview>div,#fontList label{display:flex;align-items:center;gap:9px}
 .font-head,#fontPreview>div{justify-content:space-between}

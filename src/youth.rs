@@ -1,23 +1,17 @@
-//! Optional FM20 20.4.4 national youth ratings. No player offsets or writes to
-//! the source. The collector does not run this code when loading a snapshot.
+//! FM20 20.4.4 national youth ratings. Only an explicit copy request writes a new save.
 use super::{Archive, Source, database, num, open_source, savecopy, short, string, take, word};
 use anyhow::{Context, Result, bail, ensure};
-use flate2::Crc;
 use memchr::memmem;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{fs, path::Path};
+use std::{collections::HashSet, fs, path::Path};
+
+#[path = "youth_2040.rs"]
+mod youth_2040;
+use youth_2040::DEFAULTS;
 
 const NATIONS: usize = 251;
-// CRC32 over the ordered (u32 UID, u16 youth rating) pairs, little endian.
-// Accept only the verified 2040 table. A modified table is never a new baseline.
-const BASE: u32 = 0x6d01_e243;
-const OPTIONS: [(u16, u32); 4] = [
-    (10, 0xee25_ad60),
-    (20, 0x172f_4791),
-    (30, 0xaa6e_fd39),
-    (50, 0x76f3_e333),
-];
+const MAX_REDUCTION: u16 = 50;
 
 #[derive(Debug, PartialEq, Eq)]
 struct Nation {
@@ -134,15 +128,6 @@ fn nations(data: &[u8]) -> Result<Vec<Nation>> {
     Ok(rows)
 }
 
-fn signature(rows: &[Nation]) -> u32 {
-    let mut crc = Crc::new();
-    for row in rows {
-        crc.update(&row.uid.to_le_bytes());
-        crc.update(&row.rating.to_le_bytes());
-    }
-    crc.sum()
-}
-
 fn reduced(rating: u16, pct: u16) -> u16 {
     if rating == 0 {
         0
@@ -151,12 +136,36 @@ fn reduced(rating: u16, pct: u16) -> u16 {
     }
 }
 
+// Always match the complete ordered identities, including inactive nations.
+// A matching set of ratings alone cannot establish which records are safe to edit.
+fn verify_ids(rows: &[Nation]) -> Result<()> {
+    ensure!(
+        rows.iter().map(|r| r.uid).eq(DEFAULTS.iter().map(|v| v.0)),
+        "지원하는 FM20 2040 국가 고유번호와 일치하지 않습니다"
+    );
+    Ok(())
+}
+
+fn applied(rows: &[Nation]) -> Option<u16> {
+    (0..=MAX_REDUCTION).find(|&pct| {
+        rows.iter()
+            .zip(&DEFAULTS)
+            .all(|(r, &(_, base))| r.rating == reduced(base, pct))
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Edit {
+    uid: u32,
+    rating: u16,
+}
+
 #[derive(PartialEq, Eq)]
 struct Plan {
     src: Source,
     date: String,
     rows: Vec<Nation>,
-    applied: u16,
 }
 
 fn load(src: Source) -> Result<(Plan, Archive, Vec<u8>)> {
@@ -168,81 +177,116 @@ fn load(src: Source) -> Result<(Plan, Archive, Vec<u8>)> {
     );
     let date = crate::management::iso(year, day).context("잘못된 게임 날짜")?;
     let rows = nations(&data)?;
-    let crc = signature(&rows);
-    let applied = if crc == BASE {
-        0
-    } else {
-        OPTIONS
-            .iter()
-            .find(|opt| opt.1 == crc)
-            .context(
-                "유소년 평점이 확인된 FM20 기본값과 다릅니다. 다른 로스터에 중복 적용하지 않습니다",
-            )?
-            .0
-    };
+    verify_ids(&rows)?;
     ensure!(
         Source::read(&src.path)? == src,
         "저장 중입니다. 완료 후 다시 시도하세요"
     );
-    Ok((
-        Plan {
-            src,
-            date,
-            rows,
-            applied,
-        },
-        archive,
-        data,
-    ))
+    Ok((Plan { src, date, rows }, archive, data))
 }
 
 impl Plan {
-    fn preview(&self) -> Value {
-        let mut rows: Vec<_> = self.rows.iter().filter(|r| r.rating > 0).collect();
-        rows.sort_by_key(|r| std::cmp::Reverse(r.rating));
-        let options: Vec<_> = OPTIONS
+    fn editable(&self) -> bool {
+        self.rows
             .iter()
-            .map(|&(pct, _)| {
-                let after: Vec<_> = rows.iter().map(|r| reduced(r.rating, pct)).collect();
+            .zip(&DEFAULTS)
+            .all(|(r, &(_, base))| (base == 0) == (r.rating == 0))
+    }
+
+    fn preview(&self) -> Value {
+        let mut rows: Vec<_> = self.rows.iter().zip(&DEFAULTS).collect();
+        rows.sort_by_key(|(r, _)| std::cmp::Reverse(r.rating));
+        let active_count = rows.partition_point(|(r, _)| r.rating != 0);
+        let as_json = |&(r, base): &(&Nation, &(u32, u16))| json!({"uid":r.uid, "name":r.name, "base":base.1, "before":r.rating});
+        let (active, locked) = rows.split_at(active_count);
+        let editable = self.editable();
+        // Keep the original positive-only nations/options arrays aligned for CLI consumers.
+        let options: Vec<_> = [10, 20, 30, 50]
+            .into_iter()
+            .filter(|_| editable)
+            .map(|percent| {
+                let after: Vec<_> = active
+                    .iter()
+                    .map(|(_, base)| reduced(base.1, percent))
+                    .collect();
                 let changed = rows
                     .iter()
                     .zip(&after)
-                    .filter(|(r, v)| r.rating != **v)
+                    .filter(|((r, _), v)| r.rating != **v)
                     .count();
-                json!({"percent":pct, "changed":changed, "after":after})
+                json!({"percent":percent, "changed":changed, "after":after})
             })
             .collect();
-        let names: Vec<_> = rows
-            .iter()
-            .map(|r| json!({"name":r.name,"before":r.rating}))
-            .collect();
         json!({"source":self.src.name(),"date":self.date,"size":self.src.size,
-            "applied":self.applied, "nations":names,
-            "options":if self.applied == 0 {options} else {vec![]}})
+            "applied":applied(&self.rows), "editable":editable,
+            "nations":active.iter().map(as_json).collect::<Vec<_>>(),
+            "locked":locked.iter().map(as_json).collect::<Vec<_>>(), "options":options})
     }
 
-    fn create(&self, percent: u16, dest: &Path) -> Result<()> {
-        let expected = OPTIONS
-            .iter()
-            .find(|opt| opt.0 == percent)
-            .context("지원하지 않는 감소율")?
-            .1;
+    // No percentage means "keep the current per-country values". Explicit 0
+    // restores the verified defaults. Edits are absolute values, applied last.
+    fn targets(&self, percent: Option<u16>, edits: &[Edit]) -> Result<Vec<u16>> {
         ensure!(
-            self.applied == 0,
-            "이미 조정된 유소년 평점입니다. 중복 적용하지 않습니다"
+            self.editable(),
+            "평점이 0인 국가 구성이 달라 조회만 가능합니다"
         );
-        let (fresh, mut archive, mut data) = load(Source::read(&self.src.path)?)?;
+        ensure!(
+            percent.is_none_or(|p| p <= MAX_REDUCTION),
+            "하향률은 0~50% 사이의 정수로 입력하세요"
+        );
+        ensure!(edits.len() <= NATIONS, "국가별 조정 항목이 너무 많습니다");
+        let mut ratings: Vec<_> = self
+            .rows
+            .iter()
+            .zip(&DEFAULTS)
+            .map(|(r, &(_, base))| percent.map_or(r.rating, |pct| reduced(base, pct)))
+            .collect();
+        let mut seen = HashSet::new();
+        for edit in edits {
+            ensure!(seen.insert(edit.uid), "중복된 국가 고유번호입니다");
+            let i = DEFAULTS
+                .binary_search_by_key(&edit.uid, |d| d.0)
+                .map_err(|_| anyhow::anyhow!("알 수 없는 국가 고유번호입니다"))?;
+            ensure!(
+                DEFAULTS[i].1 != 0,
+                "기본 평점이 0인 항목은 조정할 수 없습니다"
+            );
+            ensure!(
+                (1..=200).contains(&edit.rating),
+                "개별 평점은 1~200 사이의 정수로 입력하세요"
+            );
+            ratings[i] = edit.rating;
+        }
+        ensure!(
+            self.rows.iter().zip(&ratings).any(|(r, v)| r.rating != *v),
+            "변경된 평점이 없습니다"
+        );
+        Ok(ratings)
+    }
+
+    fn patch(&mut self, data: &mut [u8], ratings: &[u16]) -> Result<()> {
+        ensure!(ratings.len() == self.rows.len(), "조정 항목 수 불일치");
+        for (row, &rating) in self.rows.iter_mut().zip(ratings) {
+            if row.rating != rating {
+                data[row.at..row.at + 2].copy_from_slice(&rating.to_le_bytes());
+                row.rating = rating;
+            }
+        }
+        ensure!(
+            nations(data)? == self.rows,
+            "변경 후 국가별 유소년 평점 대조 실패"
+        );
+        Ok(())
+    }
+
+    fn create(&self, percent: Option<u16>, edits: &[Edit], dest: &Path) -> Result<()> {
+        let ratings = self.targets(percent, edits)?;
+        let (mut fresh, mut archive, mut data) = load(Source::read(&self.src.path)?)?;
         ensure!(
             self == &fresh,
             "미리 본 저장본이 바뀌었습니다. 다시 미리 보세요"
         );
-        for row in &self.rows {
-            data[row.at..row.at + 2].copy_from_slice(&reduced(row.rating, percent).to_le_bytes());
-        }
-        ensure!(
-            signature(&nations(&data)?) == expected,
-            "변경 후 유소년 평점 대조 실패"
-        );
+        fresh.patch(&mut data, &ratings)?;
         savecopy::create(&self.src, &mut archive, &data, dest)
     }
 }
@@ -255,7 +299,12 @@ fn latest() -> Result<Source> {
 #[serde(tag = "youth", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
     Preview {},
-    Copy { ticket: u64, percent: u16 },
+    Copy {
+        ticket: u64,
+        percent: Option<u16>,
+        #[serde(default)]
+        edits: Vec<Edit>,
+    },
 }
 
 #[derive(Default)]
@@ -274,7 +323,11 @@ impl Session {
                 self.pending = Some((ticket, plan));
                 Ok(json!({"preview":preview,"ticket":ticket}))
             }
-            Request::Copy { ticket, percent } => {
+            Request::Copy {
+                ticket,
+                percent,
+                edits,
+            } => {
                 let (id, plan) = pending.context("먼저 미리 보세요")?;
                 ensure!(
                     ticket == id && latest()? == plan.src,
@@ -286,9 +339,14 @@ impl Session {
                     .parent()
                     .context("저장 폴더 없음")?
                     .join("Companion");
-                let file = format!("Youth-{percent}-{}-{ticket}.fm", plan.date);
+                let label = match (percent, edits.is_empty()) {
+                    (Some(0), true) => "Default".to_owned(),
+                    (Some(pct), true) => pct.to_string(),
+                    _ => "Custom".to_owned(),
+                };
+                let file = format!("Youth-{label}-{}-{ticket}.fm", plan.date);
                 fs::create_dir_all(&dir)?;
-                plan.create(percent, &dir.join(&file))?;
+                plan.create(percent, &edits, &dir.join(&file))?;
                 Ok(json!({"file":file}))
             }
         }
@@ -300,11 +358,32 @@ pub fn command(args: &[String]) -> Result<()> {
     match args {
         [flag] if flag == "--youth-preview" => println!("{}", load(latest()?)?.0.preview()),
         [flag, path] if flag == "--youth-preview" => println!("{}", load(src(path)?)?.0.preview()),
-        [flag, pct, path, dest] if flag == "--youth-copy" => {
-            load(src(path)?)?.0.create(pct.parse()?, Path::new(dest))?;
+        [flag, pct, path, dest, rest @ ..] if flag == "--youth-copy" => {
+            let percent = if pct == "current" {
+                None
+            } else {
+                Some(pct.parse()?)
+            };
+            let edits = rest
+                .iter()
+                .map(|arg| {
+                    let (uid, rating) = arg
+                        .split_once('=')
+                        .context("국가별 평점은 UID=점수 형식으로 입력하세요")?;
+                    Ok(Edit {
+                        uid: uid.parse()?,
+                        rating: rating.parse()?,
+                    })
+                })
+                .collect::<Result<Vec<_>>>()?;
+            load(src(path)?)?
+                .0
+                .create(percent, &edits, Path::new(dest))?;
             println!("{dest}");
         }
-        _ => bail!("--youth-preview [원본.fm] 또는 --youth-copy <10|20|30|50> 원본.fm 새사본.fm"),
+        _ => bail!(
+            "--youth-preview [원본.fm] 또는 --youth-copy <0~50|current> 원본.fm 새사본.fm [UID=점수 ...]"
+        ),
     }
     Ok(())
 }
@@ -358,7 +437,7 @@ mod tests {
         }
         let rows = nations(&b).unwrap();
         assert_eq!(rows.len(), NATIONS);
-        assert_ne!(signature(&rows), BASE);
+        assert!(verify_ids(&rows).is_err());
         let mut duplicate = b.clone();
         duplicate.extend(&b);
         assert!(nations(&duplicate).is_err());
@@ -366,59 +445,140 @@ mod tests {
         assert!(nations(&b).is_err());
     }
 
+    fn fixture(percent: u16) -> (Plan, Vec<u8>) {
+        let mut data = b"\xab\x07\xac\x07\xaa\x07".to_vec();
+        for (i, &(uid, base)) in DEFAULTS.iter().enumerate() {
+            data.extend(record(i as u32, reduced(base, percent), uid));
+            data.extend([0; 8]);
+        }
+        let rows = nations(&data).unwrap();
+        verify_ids(&rows).unwrap();
+        (
+            Plan {
+                src: Source {
+                    path: "test.fm".into(),
+                    modified: 1,
+                    size: 1,
+                },
+                date: "2026-01-01".into(),
+                rows,
+            },
+            data,
+        )
+    }
+
     #[test]
-    fn rating_floor_rounding_and_one_shot_requests() {
+    fn defaults_reproduce_every_previously_supported_profile() {
+        assert!(DEFAULTS.windows(2).all(|pair| pair[0].0 < pair[1].0));
+        assert_eq!(DEFAULTS.iter().filter(|d| d.1 > 0).count(), 228);
+        for (pct, expected) in [
+            (0, 0x6d01_e243),
+            (10, 0xee25_ad60),
+            (20, 0x172f_4791),
+            (30, 0xaa6e_fd39),
+            (50, 0x76f3_e333),
+        ] {
+            let mut crc = flate2::Crc::new();
+            for (uid, base) in DEFAULTS {
+                crc.update(&uid.to_le_bytes());
+                crc.update(&reduced(base, pct).to_le_bytes());
+            }
+            assert_eq!(crc.sum(), expected);
+        }
+        let (mut plan, _) = fixture(0);
+        for pct in 0..=50 {
+            for (row, &(_, base)) in plan.rows.iter_mut().zip(&DEFAULTS) {
+                row.rating = reduced(base, pct);
+            }
+            assert_eq!(applied(&plan.rows), Some(pct));
+        }
+    }
+
+    #[test]
+    fn absolute_bulk_custom_and_reset_round_trip() -> Result<()> {
+        let (mut plan, mut data) = fixture(20);
+        let original = data.clone();
+        let preview = plan.preview();
+        assert_eq!(preview["applied"], 20);
+        assert_eq!(preview["nations"].as_array().unwrap().len(), 228);
+        assert_eq!(preview["locked"].as_array().unwrap().len(), 23);
+        assert_eq!(preview["nations"][0]["base"], 163);
+        assert_eq!(preview["nations"][0]["before"], 130);
+        assert_eq!(preview["options"][2]["after"][0], 114);
+        assert_eq!(preview["options"][2]["changed"], 209);
+        let (uid, base) = DEFAULTS[0];
+        let custom = plan.targets(None, &[Edit { uid, rating: 200 }])?;
+        let at = plan.rows[0].at;
+        plan.patch(&mut data, &custom)?;
+        assert_eq!(plan.preview()["applied"], Value::Null);
+        assert_eq!(data[at], 200);
+        assert_eq!(&data[..at], &original[..at]);
+        assert_eq!(&data[at + 1..], &original[at + 1..]);
+        let mix = plan.targets(Some(27), &[Edit { uid, rating: 1 }])?;
+        assert_eq!(mix[0], 1);
+        assert_eq!(mix[1], reduced(DEFAULTS[1].1, 27));
+        plan.patch(&mut data, &mix)?;
+        let bulk = plan.targets(Some(30), &[])?;
+        assert_eq!(bulk[0], reduced(base, 30));
+        plan.patch(&mut data, &bulk)?;
+        assert_eq!(applied(&plan.rows), Some(30));
+        let restore = plan.targets(Some(0), &[])?;
+        plan.patch(&mut data, &restore)?;
+        assert_eq!(applied(&plan.rows), Some(0));
+        let again = plan.targets(Some(20), &[])?;
+        plan.patch(&mut data, &again)?;
+        assert_eq!(original, data);
+        Ok(())
+    }
+
+    #[test]
+    fn reject_unknown_duplicate_inactive_out_of_range_and_unchanged() {
+        let (mut plan, _) = fixture(20);
+        let uid = DEFAULTS[0].0;
+        let inactive = DEFAULTS.iter().position(|d| d.1 == 0).unwrap();
+        let edit = |uid, rating| Edit { uid, rating };
+        assert!(plan.targets(None, &[]).is_err());
+        assert!(plan.targets(Some(20), &[]).is_err());
+        assert!(plan.targets(Some(51), &[]).is_err());
+        assert!(plan.targets(None, &[edit(uid, 1), edit(uid, 2)]).is_err());
+        for bad in [
+            edit(0, 20),
+            edit(uid, 0),
+            edit(uid, 201),
+            edit(DEFAULTS[inactive].0, 2),
+        ] {
+            assert!(plan.targets(None, &[bad]).is_err());
+        }
+        plan.rows[inactive].rating = 1;
+        assert_eq!(plan.preview()["editable"], false);
+        assert!(plan.targets(Some(0), &[]).is_err());
+        plan.rows[0].uid += 1;
+        assert!(verify_ids(&plan.rows).is_err());
+    }
+
+    #[test]
+    fn requests_cannot_set_paths_or_write_without_a_preview() {
         assert_eq!(reduced(0, 50), 0);
         assert_eq!(reduced(1, 50), 1);
         assert_eq!(reduced(155, 30), 109);
-        for pct in OPTIONS.map(|v| v.0) {
-            for rating in 1..=200 {
-                assert!((1..=rating).contains(&reduced(rating, pct)));
-            }
+        for bad in [
+            r#"{"youth":"preview","path":"other"}"#,
+            r#"{"youth":"copy","ticket":3,"percent":20,"dest":"other"}"#,
+            r#"{"youth":"copy","ticket":3,"edits":[{"uid":5,"rating":2,"at":9}]}"#,
+            r#"{"youth":"copy","ticket":3,"percent":-1}"#,
+        ] {
+            assert!(serde_json::from_str::<Request>(bad).is_err());
         }
-        assert!(serde_json::from_str::<Request>(r#"{"youth":"preview","path":"other"}"#).is_err());
-        assert!(
+        let copy = || {
             serde_json::from_str::<Request>(
-                r#"{"youth":"copy","ticket":3,"percent":20,"dest":"other"}"#
+                r#"{"youth":"copy","ticket":3,"percent":null,"edits":[{"uid":5,"rating":2}]}"#,
             )
-            .is_err()
-        );
-        let mut session = Session::default();
-        assert!(
-            session
-                .handle(Request::Copy {
-                    ticket: 3,
-                    percent: 20
-                })
-                .is_err()
-        );
-        let plan = Plan {
-            src: Source {
-                path: "test.fm".into(),
-                modified: 1,
-                size: 1,
-            },
-            date: "2026-01-01".into(),
-            rows: vec![Nation {
-                at: 0,
-                uid: 8,
-                name: "A".into(),
-                rating: 140,
-            }],
-            applied: 20,
+            .unwrap()
         };
-        assert_eq!(plan.preview()["options"], json!([]));
-        assert!(
-            plan.create(20, Path::new("copy.fm"))
-                .unwrap_err()
-                .to_string()
-                .contains("중복")
-        );
-        assert!(
-            plan.create(99, Path::new("copy.fm"))
-                .unwrap_err()
-                .to_string()
-                .contains("감소율")
-        );
+        let mut session = Session::default();
+        assert!(session.handle(copy()).is_err());
+        session.pending = Some((1, fixture(20).0));
+        assert!(session.handle(copy()).is_err());
+        assert!(session.pending.is_none());
     }
 }

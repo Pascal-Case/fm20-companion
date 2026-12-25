@@ -59,28 +59,38 @@
   </div>
 </dialog>
 <dialog id="youthDialog" aria-labelledby="youthTitle">
-  <div class="youth-head"><h2 id="youthTitle">유망주 생성 조정</h2><small>실험 기능</small></div>
+  <div class="youth-head">
+    <h2 id="youthTitle">유망주 생성 조정</h2>
+    <strong id="youthApplied"></strong>
+  </div>
   <p id="youthSource"></p>
-  <p>앞으로 생성될 선수의 수준에 영향을 주는 국가별 유소년 평점을 낮춥니다. 이미 생성된 선수의 현재 기량과 잠재 기량은 그대로입니다.</p>
   <div id="youthOptions" hidden>
     <div class="youth-settings">
-      <label for="youthRate">유소년 평점 감소율</label>
-      <select id="youthRate"></select>
-      <span id="youthCount"></span>
+      <label for="youthRate">기본값 대비 하향률</label>
+      <span><input id="youthRate" type="number" min="0" max="50" step="1" placeholder="0~50" inputmode="numeric"> %</span>
+      <button id="youthApply">전체 일괄 조정</button>
+      <button id="youthReset">전체 기본값 복원</button>
     </div>
-    <div class="youth-list" tabindex="0" role="region" aria-label="국가별 평점 미리보기">
+    <p id="youthHint" class="muted"></p>
+    <div class="youth-filter">
+      <input id="youthSearch" type="search" aria-label="국가·지역 검색" placeholder="국가·지역 검색">
+      <label><input id="youthChanged" type="checkbox"> 변경만 보기</label>
+      <span id="youthCount" role="status"></span>
+    </div>
+    <div class="youth-list" tabindex="0" role="region" aria-label="국가별 유소년 평점">
       <table>
-        <thead><tr><th>국가·지역</th><th>현재 평점</th><th>사본 평점</th></tr></thead>
+        <thead><tr><th>국가·지역</th><th>기본</th><th>현재</th><th>사본 평점</th><th>변화</th><th>개별 복원</th></tr></thead>
         <tbody id="youthRows"></tbody>
       </table>
+      <p id="youthEmpty" hidden></p>
     </div>
-    <p class="muted">감소율은 평점에 적용됩니다. 고포텐 선수 수가 같은 비율로 줄어들지는 않습니다.</p>
-    <p class="youth-note">저장하지 않은 진행 사항은 사본에 포함되지 않습니다. 원본을 보관하고 FM20에서 사본을 불러오세요.</p>
+    <p class="youth-note muted">앞으로 생성될 선수에만 영향을 줍니다. 기존 선수의 CA·PA와 원본 파일은 그대로 유지됩니다.</p>
   </div>
   <p id="youthStatus" role="status"></p>
   <div class="youth-actions">
+    <button id="youthUndo" hidden>변경 취소</button>
     <button id="youthClose" autofocus>닫기</button>
-    <button id="youthRetry" hidden>다시 미리 보기</button>
+    <button id="youthRetry" hidden>다시 읽기</button>
     <button id="youthCopy" hidden>사본 만들기</button>
   </div>
 </dialog>
