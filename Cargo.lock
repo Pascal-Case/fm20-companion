@@ -249,7 +249,7 @@ dependencies = [
 
 [[package]]
 name = "fm20-companion"
-version = "0.4.10-beta.11"
+version = "0.4.10-beta.14"
 dependencies = [
  "anyhow",
  "base64 0.22.1",

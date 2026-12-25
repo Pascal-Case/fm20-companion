@@ -20,6 +20,9 @@ const page=read('index.html').replace('/*STYLE*/',read('style.css'))
   .replace('/*RECORDS_STYLE*/',read('records.css'))
   .replace('/*TRAINING_STYLE*/',read('training.css')).replace('/*TRAINING*/',read('training.js'))
   .replace('/*SOCIAL_STYLE*/',read('social.css')).replace('/*SOCIAL*/',read('social.js'))
+  .replace('/*WORLD_TRAINING*/',read('world-training.js'))
+  .replace('/*WORLD_DRILLS*/',read('world-drills.js'))
+  .replace('/*WORLD_BRIDGE*/',read('world-bridge.js'))
   .replace('/*WORLD_STYLE*/',read('world.css')).replace('/*WORLD_SCENE*/',read('world-scene.js')).replace('/*WORLD*/',read('world.js'))
   .replace('/*APP*/',read('app.js'))
   .replaceAll('/*VERSION*/','0.0.0-test')
@@ -109,6 +112,241 @@ test('Ghost replay, verified duos and striker profiles share only the selected s
  assert.deepEqual(errors,[])
 })
 
+test('Cobham keeps the planted foot fixed, exchanges positions and completes two minutes of passes',()=>{
+ const {travel,create}=require('../web/world-training.js')
+ let last
+ for(let i=1;i<240;i++){
+  const p=travel([932,517],[661,669],i/240,true,70)
+  const side=p.feet.findIndex(f=>f.down)
+  const f=p.feet[side],x=p.x+p.face*f.x*p.h/60,y=p.y+f.y*p.h/60
+  if(last?.side===side)assert.ok(Math.hypot(x-last.x,y-last.y)<1e-6)
+  last={x,y,side}
+ }
+ const sample=create({count:8,seed:235,keeper:true})
+ const owners=[],seen=new Set()
+ let prev
+ const wings=new Set()
+ for(let tick=0;tick<3600;tick++){
+  const frame=sample(tick/30)
+  const {owner,players,ball}=frame
+  if(owner!=null&&owners.at(-1)!==owner)owners.push(owner)
+  if(Math.abs(players[1].y-players[2].y)>100)wings.add(Math.sign(players[1].y-players[2].y))
+  assert.ok(players.filter(p=>p.mode==='kick').length<=1)
+  if(prev){
+   assert.ok(Math.hypot(...ball.map((v,i)=>v-prev.ball[i]))<24)
+   for(const [i,p] of players.entries()){
+    assert.ok(Math.hypot(p.x-prev.players[i].x,p.y-prev.players[i].y)<9)
+   }
+  }
+  prev=frame
+ }
+ assert.equal(wings.size,2)
+ assert.equal(new Set(owners).size,8)
+ for(let k=0;k<=owners.length-13;k++){
+  const key=owners.slice(k,k+13).join(',')
+  assert.ok(!seen.has(key),key)
+  seen.add(key)
+ }
+ assert.deepEqual(sample(1.5),create({count:8,seed:235,keeper:true})(1.5))
+})
+
+test('Cobham corner kick reaches the keeper, knocks over one cone and resumes after the coach clears',()=>{
+ const {create,sole}=require('../web/world-training.js')
+ const sample=create({count:8,seed:1,corner:true,keeper:true})
+ assert.equal(sample(1.5).players[0].mode,'signal')
+ assert.deepEqual(sample(3).ball,sole(sample(3).players[0]))
+ assert.equal(sample(4.62).owner,'keeper')
+ assert.equal(sample(12.5).anecdote,false)
+ assert.equal(sample(13).anecdote,true)
+ assert.equal(sample(13).prop.tilt,1)
+ assert.equal(sample(17).prop.tilt,1)
+ assert.equal(sample(18).coach.bend,1)
+ assert.equal(sample(19).prop.tilt,0)
+ assert.equal(sample(24).owner,null)
+ assert.equal(sample(24.5).owner,1)
+ let prev
+ for(let tick=0;tick<3600;tick++){
+  const t=tick/30,f=sample(t)
+  if(t>17&&t<21.5)assert.ok(!f.players.some(p=>p.mode==='kick'))
+  if(t>19)assert.equal(f.prop.tilt,0)
+  if(prev)assert.ok(Math.hypot(...f.ball.map((v,i)=>v-prev[i]))<32)
+  prev=f.ball
+ }
+ assert.equal(create({count:3,corner:true})(4.62).prop.target,true)
+ assert.equal(create({count:0})(1).ball,undefined)
+ assert.equal(create({count:1,corner:true})(1).owner,0)
+ assert.equal(create({count:4,rest:true})(1).ball,undefined)
+ const loose={ball:[750,642,5],velocity:[-65,20,0]}
+ const collect=create({count:3,seed:1,loose})
+ assert.deepEqual(collect(0).ball,loose.ball)
+ assert.deepEqual(collect(.9).ball,collect(1.1).ball)
+ assert.notEqual(collect(1.7).owner,null)
+})
+
+test('Cobham chooses the dated session before the preview and ranks players by the actual role',()=>{
+ const {schedule,fit,lineup}=require('../web/world-drills.js')
+ const days=[
+  [11,11,11],[12,10,11],[11,10,11],[10,11,12],[6,11,12],[208,11,302],[203,200,208],
+  [203,103,11],[200,6,11],[209,0,11],[13,302,11],[302,14,11],[212,213,11],[200,12,105],[]
+ ]
+ assert.deepEqual(days.map(d=>schedule(d)),['rest','travel','recovery','travel','sprint','corner','finish',
+  'press','wide','pass','warmup','warmup','press','wide','warmup'])
+ assert.equal(schedule([208],true),'warmup')
+ assert.equal(fit('wide',2),'pass')
+ assert.equal(fit('finish',0),'warmup')
+ const players=['MC','ST','WBR','AML'].map((k,i)=>({uid:i,profile:{positions:{[k]:20}}}))
+ assert.deepEqual(lineup('wide',players).map(p=>p.uid),[3,2,1,0])
+ assert.deepEqual(lineup('finish',players).map(p=>p.uid),[1,0,3,2])
+ assert.deepEqual(players.map(p=>p.uid),[0,1,2,3])
+})
+
+test('Strikers rotate, overlap runs lead to headers or cutbacks, and defenders change roles after a steal',()=>{
+ const {create,periods}=require('../web/world-drills.js')
+ const {sole}=require('../web/world-training.js')
+ for(const drill of ['finish','wide','press']){
+  const sample=create({drill,seed:0,count:6,keeper:true})
+  const shots=new Set(),scored=new Set(),patterns=new Set()
+  for(let i=0;i<6;i++){
+   const start=i*periods[drill]
+   const f=sample(start+.1)
+   patterns.add(f.variant)
+   if(drill==='press'){
+    const steal=sample(start+f.win+.01)
+    assert.equal(steal.owner,f.interceptor)
+    assert.equal(steal.story.id,f.interceptor)
+    const ready=sample(start+periods.press-.08)
+    assert.equal(ready.players[f.loser].x,f.players[f.interceptor].x)
+    assert.equal(ready.players[f.interceptor].x,f.players[f.loser].x)
+    assert.equal(ready.owner,0)
+    continue
+   }
+   const contact=sample(start+f.shotAt+1e-7)
+   shots.add(f.shooter)
+   const shooter=contact.players[f.shooter]
+   if(drill==='wide'&&f.variant===0){
+    assert.ok(shooter.lift>50&&contact.ball[2]>170&&shooter.head>.95)
+   }else{
+    assert.equal(shooter.mode,'kick')
+    assert.ok(Math.hypot(...sole(shooter).map((v,i)=>v-contact.ball[i]))<.01)
+   }
+   const save=sample(start+f.impact+.02)
+   scored.add(!!save.scored)
+   if(save.scored)assert.ok(save.net&&save.ball[0]>1500)
+   else assert.equal(save.owner,'keeper')
+   if(drill==='wide'){
+    const fullback=sample(start+2.6).players[1-i%2]
+    assert.ok(fullback.x>760&&fullback.y>760)
+   }
+  }
+  assert.equal(patterns.size,3)
+  if(drill==='finish')assert.equal(shots.size,3)
+  if(drill!=='press'){
+   assert.equal(scored.size,2)
+   const solo=create({drill,count:3,seed:0,keeper:false})(4)
+   assert.equal(solo.target,true)
+   assert.equal(solo.keeper,null)
+  }
+ }
+})
+
+test('Cobham motion stays continuous through substitutions, short rosters and quiet days',()=>{
+ const {create,capacity,minimum,periods}=require('../web/world-drills.js')
+ for(const drill of Object.keys(periods))for(const count of new Set([capacity[drill],minimum[drill]])){
+  const sample=create({drill,seed:538,count,keeper:true})
+  let prev=sample(0)
+  for(let tick=1;tick<=3600;tick++){
+   const f=sample(tick/30)
+   assert.equal(f.players.length,count)
+   for(const [i,p] of f.players.entries()){
+    const last=prev.players[i]
+    assert.ok(Math.hypot(p.x-last.x,p.y-last.y)<12,drill+' step '+tick)
+    for(let j=0;j<i;j++)assert.ok(Math.hypot(p.x-f.players[j].x,p.y-f.players[j].y)>65,drill+' crowd '+tick)
+    if(['travel','recovery','rest','warmup'].includes(drill))assert.ok(!['kick','run'].includes(p.mode))
+   }
+   if(['finish','wide','press'].includes(drill)){
+    assert.ok(Math.hypot(...f.ball.map((v,i)=>v-prev.ball[i]))<33,drill+' ball '+tick)
+    assert.ok(f.players.filter(p=>p.mode==='kick').length<=1)
+   }else assert.equal(f.ball,undefined)
+   prev=f
+  }
+  assert.deepEqual(sample(600),create({drill,seed:538,count,keeper:true})(600))
+ }
+ const recovery=create({drill:'recovery',count:6})(9)
+ assert.ok(recovery.players.some(p=>p.drink)&&recovery.players.some(p=>p.quad))
+ assert.equal(create({drill:'rest',count:0})(7).sprinkler,true)
+ const travel=create({drill:'travel',count:4})
+ assert.deepEqual(travel(19).cases,travel(56).cases)
+})
+
+test('Bridge has one crossing per passenger, safe spacing and a clear door in both directions',()=>{
+ const {create}=require('../web/world-bridge.js')
+ for(const away of [false,true])for(const count of [1,16]){
+  const {sample,finish,leave}=create({away,count,seed:472})
+  const entries=Array(count).fill(0),exits=Array(count).fill(0)
+  let last=sample(0)
+  assert.equal(last.bus.door,0)
+  for(let i=1;i<=120*30;i++){
+   const frame=sample(i/30)
+   let ahead
+   frame.players.forEach((p,j)=>{
+    const prev=last.players[j]
+    if(p&&!prev)entries[j]++
+    if(!p&&prev)exits[j]++
+    if(!p)return
+    if(p.step)assert.equal(frame.bus.door,1)
+    if(ahead)assert.ok((ahead.distance-p.distance)*(away?-1:1)>=72)
+    if(prev)assert.ok(Math.hypot(p.x-prev.x,p.y-prev.y)<6)
+    if(prev&&j>0)assert.ok((p.distance-prev.distance)*(away?-1:1)>=0)
+    ahead=p
+   })
+   last=frame
+  }
+  assert.deepEqual(entries,Array(count).fill(1))
+  assert.deepEqual(exits,entries)
+  assert.ok(finish<90)
+  assert.ok(last.finished)
+  if(away){
+   assert.ok(leave>finish)
+   assert.equal(sample(leave).bus.door,0)
+   assert.equal(last.bus,null)
+  }else assert.equal(last.bus.door,0)
+  assert.notDeepEqual(sample(finish+31).extras,sample(finish+32).extras)
+  assert.ok(sample(600).players.every(p=>!p))
+ }
+})
+
+test('A child raises a scarf, the player doubles back and a second shutter follows the signal',()=>{
+ const {create}=require('../web/world-bridge.js')
+ const {photo,sample}=create({count:8,rain:true,seed:77})
+ const at=t=>sample(photo+t)
+ assert.ok(sample(2.81).pub.reach>0)
+ assert.equal(sample(2.81).extras[0].wave,0)
+ assert.ok(sample(4.43).extras[0].wave>0)
+ assert.ok(at(-2.08).child.scarf>.95)
+ assert.ok(at(-1.5).players[0].x>at(0).players[0].x+60)
+ assert.ok(at(0).parent.umbrella>.9)
+ assert.ok(at(1.55).players[0].bend>.8)
+ assert.equal(at(1).story,false)
+ for(const moment of [1.55,4.11]){
+  assert.ok(at(moment).press.flash>.98)
+  assert.equal(at(moment).press.camera,1)
+ }
+ assert.equal(at(2.8).press.signal,1)
+ assert.ok(at(2.8).story)
+ assert.equal(at(2.8).press.flash,0)
+ assert.equal(at(1).players[2].distance,at(4).players[2].distance)
+ assert.ok(at(1).players[2].step)
+ assert.equal(at(1).players[3],null)
+ assert.ok(at(8).child.phone>.9)
+ assert.ok(at(8).parent.bend>.45)
+ assert.equal(at(14).story,false)
+ assert.equal(at(81).press.flash,0)
+ assert.deepEqual(at(4),at(4))
+ const unknown=create({count:0}).sample(12)
+ assert.equal(unknown.bus,null)
+ assert.equal(unknown.press.flash,undefined)
+})
+
 async function openWorld(t,data){
  const browser=await chromium.launch({executablePath:process.env.QA_BROWSER||undefined})
  t.after(()=>browser.close())
@@ -134,6 +372,98 @@ async function openWorld(t,data){
  return {p,errors}
 }
 
+test('Bridge remembers the same visit and dialogue across tabs, refreshed lineups and opposite fixtures',async t=>{
+ const v=snapshot(2)
+ v.save.management={as_of:'2024-11-01'}
+ const home=v.save.history.matches[0]
+ home.lineup.push({...home.lineup[0]})
+ const {p,errors}=await openWorld(t,v)
+ const player='.cw-talk[aria-label*="가나다"]'
+ const position=()=>p.getAttribute(player,'style')
+ const label=()=>p.textContent('.cw-activity')
+ assert.equal(await p.locator(player).count(),1)
+ assert.match(await label(),/선수단 도착/)
+ await p.click('.cw-marks')
+ await p.click('.cw-motion')
+ await p.waitForSelector('.cw-talk.cw-story[aria-label*="기자"]',{state:'attached'})
+ await p.click('.cw-motion')
+ await p.click('.cw-talk[aria-label*="기자"]')
+ const line=await p.textContent('.cw-line')
+ assert.match(line,/첫 장/)
+ const before=await position()
+ home.lineup.reverse()
+ await p.evaluate(x=>receive(x),v)
+ assert.equal(await position(),before)
+ assert.equal(await p.textContent('.cw-line'),line)
+ await p.click('.cw-preview')
+ assert.match(await label(),/원정 출발/)
+ assert.equal(await p.textContent('.cw-date'),'2024.10.31')
+ await p.click('.cw-preview')
+ await p.click('[data-page=players]')
+ await p.click('[data-page=world]')
+ assert.equal(await position(),before)
+ assert.equal(await p.textContent('.cw-line'),line)
+ v.save.source='another-career.fm'
+ await p.evaluate(x=>receive(x),v)
+ assert.notEqual(await p.textContent('.cw-line'),line)
+ assert.deepEqual(errors,[])
+})
+
+test('Companion World picks a healthy specialist for 302 and keeps previews separate from the schedule',async t=>{
+ const v=snapshot(1)
+ v.save.management={as_of:'2024-11-02',training:{weeks:[{start:'2024-11-02',sessions:[[302,11,105],[10,11,11]]}]}}
+ v.save.players[0].management={training:{focus_hint:'코너킥'},medical:{recovery_hint:{type_name_hint:'발목'}}}
+ v.save.players[2].management={training:{focus_hint:'코너킥'}}
+ const {p,errors}=await openWorld(t,v)
+ assert.equal(await p.textContent('.cw-who h3'),'Player C')
+ assert.match(await p.textContent('.cw-role'),/코너킥 키커/)
+ assert.match(await p.textContent('.cw-activity'),/코너킥 공격/)
+ await p.selectOption('.cw-drills select','pass')
+ assert.match(await p.textContent('.cw-activity'),/패스 미리보기/)
+ await p.selectOption('.cw-drills select','')
+ assert.match(await p.textContent('.cw-activity'),/코너킥 공격/)
+ await p.selectOption('.cw-drills select','pass')
+ v.save.management.as_of='2024-11-03'
+ await p.evaluate(x=>receive(x),v)
+ assert.equal(await p.inputValue('.cw-drills select'),'')
+ assert.match(await p.textContent('.cw-activity'),/회복/)
+ assert.deepEqual(errors,[])
+})
+
+test('Cobham drill selector follows training changes without overwriting the saved day',async t=>{
+ const v=snapshot(1)
+ const sessions=[[209,208,11],[100,200,6],[203,103,11],[12,10,11],[11,11,11],[10,11,11]]
+ v.save.management={as_of:'2024-11-02',training:{weeks:[{start:'2024-11-02',sessions}]}}
+ v.save.players.push(...['ST','MC','AMR','DR','GK'].map((position,i)=>({
+  name:'Extra '+position,uid:20+i,team_id:1,position
+ })))
+ const {p,errors}=await openWorld(t,v)
+ const select='.cw-drills select'
+ const label=()=>p.textContent('.cw-drills option:checked')
+ assert.match(await label(),/일정 · 마무리 시도/)
+ assert.equal(await p.textContent('.cw-who h3'),'Extra ST')
+ for(const name of ['press','sprint','corner','recovery','travel','rest','wide']){
+  await p.selectOption(select,name)
+  assert.match(await p.textContent('.cw-activity'),/미리보기/)
+  assert.equal(await p.textContent('.cw-date'),'2024.11.02')
+  if(name==='rest'){
+   assert.equal(await p.locator('.cw-talk').count(),1)
+   assert.equal(await p.textContent('.cw-who h3'),'잔디 관리사')
+  }
+ }
+ await p.evaluate(x=>receive(x),v)
+ assert.equal(await p.inputValue(select),'wide')
+ await p.selectOption(select,'')
+ assert.match(await p.textContent('.cw-activity'),/기회 창출 · 마무리 시도/)
+ for(const [i,name] of ['측면 공격','압박 수비','이동 준비','휴식','회복'].entries()){
+  v.save.management.as_of='2024-11-0'+(3+i)
+  await p.evaluate(x=>receive(x),v)
+  assert.equal(await label(),'일정 · '+name)
+  if(!i)assert.equal(await p.textContent('.cw-who h3'),'Extra AMR')
+ }
+ assert.deepEqual(errors,[])
+})
+
 test('Companion World follows the save, keeps manual scenes for one date and pauses off screen',async t=>{
  const v=snapshot(2)
  v.save.management={as_of:'2024-11-01',training:{weeks:[{start:'2024-11-01',sessions:[[11,11,11],[6,11,11],[11,14,11]]}]}}
@@ -150,7 +480,9 @@ test('Companion World follows the save, keeps manual scenes for one date and pau
  await p.click('.cw-next')
  assert.match(await p.textContent('.cw-role'),/기자/)
  await p.click('.cw-marks')
- assert.equal(await p.locator('.cw-talk:visible').count(),0)
+ assert.equal(await p.locator('.cw-speech:visible').count(),0)
+ await p.click('.cw-talk[aria-label*="test_fan"]')
+ assert.match(await p.textContent('.cw-role'),/SNS 팬/)
  await p.click('.cw-marks')
  await p.locator('.cw-place').first().click()
  await p.evaluate(x=>receive(x),v)
@@ -170,6 +502,8 @@ test('Companion World follows the save, keeps manual scenes for one date and pau
  assert.equal(await p.textContent('.cw-date'),'2024.11.03')
  assert.match(await label(),/상대 미확인/)
  assert.doesNotMatch(await label(),/Visitors/)
+ assert.doesNotMatch(await label(),/선수단 도착|원정 출발/)
+ assert.equal(await p.locator('.cw-talk[aria-label*="출전 명단"]').count(),0)
  await p.locator('.cw-place').first().click()
  await p.evaluate(()=>{window.worldActor=document.querySelector('.cw-talk')})
  const position=()=>p.evaluate(()=>window.worldActor.style.transform)

@@ -37,6 +37,12 @@ fn document() -> String {
         .replace("/*SOCIAL_STYLE*/", include_str!("../web/social.css"))
         .replace("/*SOCIAL*/", include_str!("../web/social.js"))
         .replace("/*WORLD_STYLE*/", include_str!("../web/world.css"))
+        .replace(
+            "/*WORLD_TRAINING*/",
+            include_str!("../web/world-training.js"),
+        )
+        .replace("/*WORLD_DRILLS*/", include_str!("../web/world-drills.js"))
+        .replace("/*WORLD_BRIDGE*/", include_str!("../web/world-bridge.js"))
         .replace("/*WORLD_SCENE*/", include_str!("../web/world-scene.js"))
         .replace("/*WORLD*/", include_str!("../web/world.js"))
         .replace("/*REPLAY*/", include_str!("../web/replay.js"))
@@ -587,6 +593,9 @@ mod tests {
         assert!(html.contains("data:image/jpeg;base64,/9j/"));
         assert!(!html.contains("/*STADIUM*/"));
         assert!(html.contains(include_str!("../web/world-scene.js")));
+        assert!(html.contains(include_str!("../web/world-training.js")));
+        assert!(html.contains(include_str!("../web/world-drills.js")));
+        assert!(html.contains(include_str!("../web/world-bridge.js")));
         assert!(html.contains(include_str!("../web/world.js")));
         assert!(html.contains(include_str!("../web/world.css")));
         assert!(html.contains(r#""bridge":"UklGR"#));

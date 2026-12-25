@@ -39,6 +39,12 @@ const World=(()=>{
   <img class="cw-art" alt="">
   <canvas class="cw-air" width="1600" height="900" aria-hidden="true"></canvas>
   <div class="cw-voices"></div>
+  <button type="button" class="cw-preview" hidden></button>
+  <label class="cw-drills" hidden>
+   <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M12 5v14M2 9h3v6H2m20-6h-3v6h3"/><circle cx="12" cy="12" r="3"/></svg>
+   <select aria-label="훈련 장면 미리보기"></select>
+   <svg aria-hidden="true" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m3 6 5 5 5-5"/></svg>
+  </label>
   <div class="cw-tools" role="group" aria-label="풍경 설정">
    <button type="button" class="cw-marks" aria-label="말풍선 숨기기" title="말풍선 숨기기">
     <svg viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 18H4a2 2 0 0 1-2-2V6c0-1.1.9-2 2-2h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-9l-5 4Z"/><path d="M7 11h.1m4.9 0h.1m4.9 0h.1" stroke-width="2.8"/><path class="cw-absent" d="M2 2l20 20" stroke-width="2.5"/></svg>
@@ -57,6 +63,8 @@ const World=(()=>{
 </article>`
  let art,active,loading=false,timer,manual=null,lastDate='',paused=matchMedia('(prefers-reduced-motion: reduce)').matches,quiet=false
  const reduced=matchMedia('(prefers-reduced-motion: reduce)')
+ const visits=new Map()
+ let lastScope='',otherMatch=false
  const hash=v=>Array.from(String(v)).reduce((n,ch)=>Math.imul(n^ch.codePointAt(0),16777619)>>>0,2166136261)
  const pick=(items,seed)=>items[seed%items.length]
  function data(s,html){
@@ -77,16 +85,18 @@ const World=(()=>{
   const healthy=people.filter(p=>!unavailable(p))
   const rehab=people.filter(unavailable)
   const seed=hash(String(today)+club)
-  const keepers=healthy.filter(p=>p.profile?.positions?.GK>=15||/^(GK|골키퍼)/i.test(p.position)||fixtures[0]?.lineup?.some(a=>a.uid===p.uid&&a.starting_slot==='GK'))
+  const keepers=healthy.filter(p=>p.profile?.positions?.GK>=15||/^(GK|골키퍼)/i.test(p.position)||p.uid!=null&&fixtures[0]?.lineup?.some(a=>a.uid===p.uid&&a.starting_slot==='GK'))
   const outfield=healthy.filter(p=>!keepers.includes(p)).sort((a,b)=>hash(a.uid+':'+a.name+seed)-hash(b.uid+':'+b.name+seed))
   const sessions=[...new Set(slots.filter(v=>v!==11))].map(v=>Training.name(v))
   const activity=sessions.join(' · ')||(slots.length?'휴식':'훈련장 풍경')
-  const rest=slots.length>0&&slots.every(v=>[10,11,12].includes(v))
   const game=fixture?fixture.sides.map(team=>team.name).join(' vs '):isMatch?'경기 일정 · 상대 미확인':'경기장 풍경'
-  return {today,isMatch,club,seed,fixture,game,activity,people,rest,rehab,keepers,outfield}
+  const drill=WorldDrills.schedule(slots,isMatch)
+  const opposite=fixture&&fixtures.find(g=>g.us===1-fixture.us&&g.lineup?.some(p=>p.played))
+  const scope=JSON.stringify([s?.club_id,club,s?.terraces?.archive?.branch??s?.source,today])
+  return {today,isMatch,club,seed,fixture,game,activity,people,drill,rehab,keepers,outfield,opposite,scope,packing:slots.includes(12)}
  }
  function cast(model,night){
-  const {seed,fixture,keepers,outfield,rehab,rest}=model
+  const {seed,fixture,keepers,outfield,rehab}=model
   const people=[]
   function add(kind,person,role,line,hint=false){
    const name=person.name
@@ -95,7 +105,11 @@ const World=(()=>{
    people.push({name,kind,key,role,line,hint,seed:hash(id),uid:person.uid})
   }
   if(!night){
-   const drill=[
+   if(model.drill==='rest'){
+    add('grounds',{name:'잔디 관리사'},'휴식일 · 피치 관리','선수들이 쉬는 날엔 제가 제일 많이 뛰어요. 오늘 줄은 꽤 반듯하죠?',true)
+    return people
+   }
+   const lines=[
     '신입한테 버스 맨 앞이 명당이라고 했어요. 감독님 자리라는 얘긴 안 했고요.',
     '우리 한 번에 터치 두 번만 하기로 한 거 맞지? 세 번부터는 내기야.',
     '감독님, 어제 배운 거 지금 해 볼 테니까 딱 한 번만 봐 주세요.',
@@ -103,39 +117,56 @@ const World=(()=>{
     '콘 맞힌 사람은 훈련 끝나고 공 다 주워 가기. 콜?',
     '오늘도 저쪽 팀에 발 빠른 선수들만 몰아 주신 건 아니죠?'
    ]
-   const arrival=outfield.length>4?outfield.at(-1):null
-   const training=arrival?outfield.slice(0,-1):outfield
-   const field=training.slice(0,rest?4:8)
+   const {drill}=model
+   const withGoal=['pass','corner','finish','wide'].includes(drill)
+   const quiet=['warmup','travel','recovery'].includes(drill)
+   const training=WorldDrills.lineup(drill,quiet?[...outfield,...keepers]:outfield)
+   const field=training.slice(0,WorldDrills.capacity[drill])
+   const calls={
+    corner:['제가 팔 들면 움직이세요. 먼저 뛰면 다 들켜요.','짧게 줄 거면 눈만 한 번 깜빡여 줘.'],
+    finish:['오늘은 한 번에 때려 볼게요. 어제는 한 번 더 잡다가 각이 다 닫혔어요.','뛰는 발 보이면 바로 밀어 줄게. 발밑 말고 한 발 앞으로!','먼저 찬 사람이 돌아서 오면 그때 제 차례예요.'],
+    wide:['공은 제가 잠깐 잡고 있을게요. 바깥으로 돌아 나갈 때까지요.','제 발소리 들리면 그때 내줘. 그 전에 주면 따라잡기 힘들어!','먼저 들어가면 수비도 같이 와요. 저는 한 박자 더 기다릴게요.'],
+    press:['발밑으로 오면 바로 내줘야 해요. 여기선 두 번째 터치가 사치라니까요.','가운데 보고 옆으로 줄게요. 눈치 못 챘겠죠?','공 뺏기면 제가 술래예요. 패스 좀 살살 주세요.'],
+    sprint:['돌아올 땐 옆길로! 뒤에 뛰어오는 친구랑 또 부딪힐 뻔했어요.','먼저 출발한 친구를 딱 한 발 차이로 잡는 게 목표예요.'],
+    recovery:['오늘은 옆 사람이랑 얘기할 수 있는 속도로만 걷기로 했어요.','갈 때는 제 얘기, 돌아올 때는 저 친구 얘기예요.','다리 좀 풀고 물 한 모금만 마실게요.'],
+    warmup:['몸이 풀리면 그때 속도를 올릴게요.','걸으면서 오늘 훈련 얘기부터 좀 하려고요.'],
+    travel:['유니폼, 축구화, 충전기… 잠깐, 제 가방 어디 갔죠?','바퀴 소리만 들어도 이제 누구 가방인지 알아요.','제 건 가벼워요. 저 옆에 있는 게 공 가방이거든요.']
+   }[drill]||lines
+   const roles={finish:['마무리','패스 공급'],wide:['측면 연계','오버래핑','문전 침투'],corner:['코너킥 키커']}[drill]||[]
    field.forEach((p,i)=>{
     const m=p.management
     const focus=m?.training?.focus_hint
-    const role=[p.position||'필드 선수',focus&&focus!=='없음'?'개인 훈련 '+focus:null,m?.condition_pct!=null?'체력 '+m.condition_pct+'%':null].filter(Boolean).join(' · ')
-    const line=rest?'오늘은 속도를 좀 낮추고 몸만 가볍게 풀려고요.':m?.condition_pct<75&&m?.condition_pct!=null?'다리가 조금 무겁네요. 물 한 모금만 마시고 갈게요.':
-      i===0&&arrival?drill[0]:pick(drill.slice(1),seed+i)
+    const role=[roles[i]||p.position||WorldDrills.names[drill],focus&&focus!=='없음'?'개인 훈련 '+focus:null,m?.condition_pct!=null?'체력 '+m.condition_pct+'%':null].filter(Boolean).join(' · ')
+    const line=m?.condition_pct<75&&m?.condition_pct!=null&&!quiet?'다리가 조금 무겁네요. 물 한 모금만 마시고 갈게요.':calls[i%calls.length]
     add('field',p,role,line,i===0)
    })
-   if(arrival)add('arrival',arrival,'훈련장 입구','다음에 버스 탈 때는 맨 앞에 앉아야지. 거기가 명당이래요.',true)
-   if(!rest&&training[8])add('slalom',training[8],'드리블 훈련','마지막 기둥만 지나면 되는데, 거기서 꼭 발이 꼬이더라고요.')
-   if(!rest&&training[9])add('gym',training[9],'실내 훈련','밖에서 골이 들어갈 때마다 속도를 한 칸씩 올리고 있어요.')
-   if(keepers.length)add('keeper',pick(keepers,seed),'골키퍼',rest?'오늘은 스트레칭만 하고 장갑을 손질할 거예요.':'마지막 한 번이라며! 아까부터 마지막만 열 번이야.',true)
+   if(drill==='pass'&&training[10])add('arrival',training[10],'훈련장 입구','다음에 버스 탈 때는 맨 앞에 앉아야지. 거기가 명당이래요.',true)
+   if(drill==='pass'&&training[8])add('slalom',training[8],'드리블 훈련','마지막 기둥만 지나면 되는데, 거기서 꼭 발이 꼬이더라고요.')
+   if(!quiet&&training[9])add('gym',training[9],'실내 훈련','밖에서 골이 들어갈 때마다 속도를 한 칸씩 올리고 있어요.')
+   if(withGoal&&keepers.length)add('keeper',pick(keepers,seed),'골키퍼','마지막 한 번이라며! 아까부터 마지막만 열 번이야.',true)
    if(rehab.length){
     const p=pick(rehab,seed),r=p.management.medical.recovery_hint
     add('patient',p,[r.stage_hint||'회복',r.type_name_hint,'추정'].filter(Boolean).join(' · '),'공 차는 소리가 여기까지 들려요. 얼른 저 잔디 위로 돌아가고 싶네요.',true)
    }
    add('doctor',{name:'팀 닥터'},'재활실',rehab.length?'훈련장에 들어가고 싶은 마음은 알겠지만 순서가 있죠.':'다들 물병은 하나씩 챙겼죠?')
-   add('coach',{name:'코치'},'코칭 스태프',rest?'오늘은 무리 금지! 가볍게 풀고 먼저 들어가.':'시선은 공을 받기 전에 들어야지. 다시 한 번 해 보자!',!field.length)
+   const advice={press:'둘 다 공만 쫓으면 반대편이 비어! 한 명은 길을 막아 줘.',wide:'바깥쪽 기다려! 안에 들어오는 친구는 마지막에 한 번만 더 보고.',finish:'공 내주고 나면 그 자리에 서 있지 말고 한 번 더 들어가!',travel:'이름표부터 확인해. 지난번엔 장갑만 두 가방이었잖아.',sprint:'콘까지는 전력으로! 돌아올 땐 바깥으로 크게 돌아와.'}
+   add('coach',{name:'코치'},'코칭 스태프',advice[drill]||(quiet?'오늘은 무리 금지! 가볍게 풀고 먼저 들어가.':'시선은 공을 받기 전에 들어야지. 다시 한 번 해 보자!'),drill==='corner'||!field.length)
   }else{
-   const team=fixture?.lineup?.filter(p=>p.played&&p.name)||[]
-   const arrivals=team.length?team:[...outfield,...keepers]
+   const seen=new Set()
+   const team=(fixture?.us===0||fixture?.us===1?fixture.lineup||[]:[]).filter(p=>{
+    if(!p.played||!p.name)return false
+    const id=String(p.uid??p.name)
+    if(seen.has(id))return false
+    seen.add(id)
+    return true
+   })
    const away=fixture?.us===1
-   const captain=arrivals.find(p=>p.uid===outfield.at(-1)?.uid)||arrivals[0]
-   if(captain){
-    const role=team.length?'경기 출전 명단':'선수단'
-    add('player',captain,role,away?'오늘은 버스 맨 앞자리 비워 두려고요. 지난번에 감독님이랑 눈이 마주쳐서요.':'제가 맨 앞에 앉으니까 버스가 조용해지더라고요. 그때 감독님이 타셨어요.',true)
-    for(const p of arrivals.filter(p=>p!==captain).slice(0,15)){
-     add('passenger',p,role,pick(['비 오는 날엔 팬들 목소리가 더 크게 울려요.','저기 머플러 흔드는 꼬마, 원정에서도 봤는데!',away?'이어폰 챙겼지? 오늘 버스에서 들을 노래 골라 왔어.':'버스에 이어폰 두고 내린 거 아니겠지?','저쪽에 사인하러 가야겠어요.'],seed+hash(p.uid)))
-    }
-   }
+   team.forEach((p,i)=>add(i?'passenger':'player',p,'경기 출전 명단',pick([
+    '저쪽에 아는 얼굴이 보이네요. 지난 원정 때도 왔던 분인데!',
+    '오늘은 저 머플러가 유난히 눈에 띄네요.',
+    away?'이어폰 챙겼지? 오늘 버스에서 들을 노래 골라 왔어.':'버스에 이어폰 두고 내린 거 아니겠지?',
+    '감독님, 제 가방에 팬이 만들어 준 배지 보셨어요?'
+   ],seed+hash(p.uid??p.name)),!i))
    const fans=art.fans.filter(f=>f.role==='fan')
    const press=art.fans.filter(f=>f.role==='press')
    const supporter=(i,kind,text)=>{
@@ -143,14 +174,16 @@ const World=(()=>{
     const f=fans[(seed+i)%fans.length]
     add(kind,f,'SNS 팬 · @'+f.handle,text,true)
    }
-   supporter(0,'pub',away?'선수단 버스 출발하면 우리도 역으로 가자. 원정석에서 봐!':captain?'저기 버스에서 내린 '+captain.name+' 좀 봐. 뒤에서 다들 웃고 있는데?':'오늘은 펍에 빈자리가 하나도 없어서 여기까지 나왔어요.')
+   supporter(0,'pub',away?'선수단 버스 출발하면 우리도 역으로 가자. 원정석에서 봐!':team.length?'얘기 좀 잠깐 멈춰 봐. 저쪽에서 무슨 소리 안 들려?':'오늘은 펍에 빈자리가 하나도 없어서 여기까지 나왔어요.')
    if(press.length){
     const p=pick(press,seed)
-    add('press',p,'현장 기자 · @'+p.handle,captain?'기사 제목은 정했어요. “버스에서 감독 자리를 뺏은 선수.”':'우산 좀 내려 주세요. 지금 셔터 누르려던 참인데!',true)
+    add('press',p,'현장 기자 · @'+p.handle,team.length?'오늘은 선수랑 관중이 한 화면에 들어오면 좋겠는데.':'여기서 보면 가로등 불빛이 길에 쫙 비쳐요.',true)
    }
    supporter(1,'stall','지난번엔 아들 것만 샀는데, 오늘은 제 머플러도 하나 장만했어요.')
    supporter(2,'stand',team.length?'오늘은 '+team[0].name+' 유니폼을 입고 왔어요. 이거 입으면 왠지 마음이 놓여요.':'전철에서부터 응원가를 불렀더니 벌써 목이 갔네.')
-   if(!people.length)add('stall',{name:'머플러 가게'},'경기장 앞','우산이랑 머플러, 여기 있어요!',true)
+   if(!press.length)add('press',{name:'사진 기자'},'현장 기자','여기서 찍으면 경기장 간판까지 딱 들어와요.')
+   add('child',{name:'꼬마 팬'},'안전선 앞','나도 이제 내 머플러가 있어요. 뒤집어 들진 않았죠?')
+   add('parent',{name:'아이와 온 팬'},'안전선 앞','어제부터 여기가 제일 잘 보이는 자리라며 노래를 부르더라고요.')
   }
   return people
  }
@@ -191,14 +224,21 @@ const World=(()=>{
   const panel=find('.cw-panel'),places=[...root.querySelectorAll('.cw-place')],stage=find('.cw-stage')
   const voices=find('.cw-voices'),next=find('.cw-next'),follow=find('.cw-follow')
   const marks=find('.cw-marks'),motion=find('.cw-motion')
-  let scene,model,selected,buttons,current,actors
+  const preview=find('.cw-preview'),choice=find('.cw-drills select')
+  let scene,model,selected,buttons,current,actors,sceneId,practicePreview=''
+  function remember(){
+   if(!scene)return
+   if(!current){visits.set(sceneId,scene.snapshot());return}
+   const roster=actors.filter(a=>a.kind==='player'||a.kind==='passenger').map(({uid,name,key,role,line,hint,seed,kind})=>({uid,name,key,role,line,hint,seed,kind}))
+   visits.set(sceneId,{...scene.snapshot(),roster,selection:selected?.key,dialog:find('.cw-line').textContent})
+  }
   function speak(a){
    if(!a)return
    selected=a
    for(const [person,b] of buttons)b.setAttribute('aria-pressed',String(a===person))
    find('.cw-who h3').textContent=a.name
    find('.cw-role').textContent=a.role
-   find('.cw-line').textContent=a.line
+   find('.cw-line').textContent=a.aside||a.line
    find('.cw-face span').innerHTML=face(a,true)
    scene.portrait(a,find('.cw-face canvas'))
   }
@@ -210,9 +250,12 @@ const World=(()=>{
     const pos=a.pos
     if(b.hidden===!!pos)b.hidden=!pos
     if(!pos)continue
-    const x=Math.max(margin,Math.min(w-margin,pos.x/1600*w))
+    const x=Math.max(14,Math.min(w-14,pos.x/1600*w))
     const y=Math.max(35,(pos.y-pos.h)*h/900)
-    b.style.transform='translate('+Math.round(x)+'px,'+Math.round(y)+'px) translateX(-50%)'
+    b.style.transform='translate('+x.toFixed(2)+'px,'+y.toFixed(2)+'px) translateX(-50%)'
+    const shift=Math.round(Math.max(margin,Math.min(w-margin,x))-x)
+    if(shift!==b.shift){b.shift=shift;b.style.setProperty('--shift',shift+'px')}
+    if(Boolean(a.aside)!==b.story){b.story=!!a.aside;b.classList.toggle('cw-story',b.story)}
     const size=Math.round(pos.h/900*h)
     if(b.hitSize!==size){
      b.style.height=size+'px'
@@ -231,11 +274,37 @@ const World=(()=>{
    scene.pause(paused)
   }
   function visit(night){
-   const key=selected?.key
+   remember()
+   if(lastScope!==model.scope){visits.clear();lastScope=model.scope}
+   if(!night||!model.opposite)otherMatch=false
+   const fixture=otherMatch?model.opposite:model.fixture
+   const {today,club,activity}=model
+   const date=night&&fixture?fixture.date:today
+   const seed=night?hash(String(date)+club):model.seed
+   const game=otherMatch?fixture.sides.map(team=>team.name).join(' vs '):model.game
+   preview.hidden=!night||!model.opposite
+   preview.textContent=otherMatch?'원래 경기로':fixture?.us===1?'최근 홈 보기':'최근 원정 보기'
+   preview.setAttribute('aria-pressed',String(otherMatch))
+   choice.parentElement.hidden=night
+   const count=model.outfield.length
+   const normal=WorldDrills.fit(model.drill,count)
+   if(night||practicePreview===normal||WorldDrills.minimum[practicePreview]>count)practicePreview=''
+   const drill=practicePreview||normal
+   if(!night){
+    const label=WorldDrills.names
+    choice.replaceChildren(new Option('일정 · '+label[normal],''))
+    for(const [value,name] of Object.entries(label)){
+     if(value!==normal&&WorldDrills.minimum[value]<=count)choice.add(new Option('미리보기 · '+name,value))
+    }
+    choice.value=practicePreview
+    choice.parentElement.classList.toggle('cw-demo',!!practicePreview)
+   }
+   const id=JSON.stringify([model.scope,night,night?[date,fixture?.id,fixture?.us]:drill])
+   let previous=visits.get(id)
+   const key=night?previous?.selection:sceneId===id?selected?.key:null
+   sceneId=id
    scene?.destroy()
    current=night
-   const {today,fixture,game,isMatch,club,activity}=model
-   const date=night&&fixture?fixture.date:today
    panel.classList.toggle('cw-evening',night)
    places.forEach((b,i)=>b.setAttribute('aria-pressed',String(i===Number(night))))
    follow.setAttribute('aria-pressed',String(manual===null))
@@ -247,12 +316,17 @@ const World=(()=>{
    find('.cw-weather span').textContent=winter?'눈':rain?'비':'맑음'
    find('.cw-weather').classList.toggle('cw-winter',winter)
    find('.cw-date').textContent=date?.replaceAll('-','.')||'날짜 미확인'
-   find('.cw-activity').textContent=night?[fixture&&!isMatch?'최근 경기':null,game,fixture?.us===1?'원정 출발':'선수단 도착'].filter(Boolean).join(' · '):
-    [club,activity,!model.people.length?'저장 명단 대기':null].filter(Boolean).join(' · ')
+   actors=cast({...model,fixture,seed,drill},night)
+   // A mid-visit data refresh may reorder the lineup. Keep the current
+   // procession intact and use the latest face pack for those same people.
+   if(previous?.roster?.length)actors=[...previous.roster,...actors.filter(a=>a.kind!=='player'&&a.kind!=='passenger')]
+   const hasTeam=night&&actors.some(a=>a.kind==='player')
+   if(hasTeam&&!previous?.roster?.length)previous=null
+   find('.cw-activity').textContent=night?[fixture&&date!==today?'최근 경기':null,game,hasTeam?(fixture.us===1?'원정 출발':'선수단 도착'):null].filter(Boolean).join(' · '):
+    [club,practicePreview?WorldDrills.names[drill]+' 미리보기':activity,!model.people.length?'저장 명단 대기':null].filter(Boolean).join(' · ')
    const background=find('.cw-art')
    background.src=(night?art.bridge:art.cobham).src
    background.alt=night?'스탬퍼드 브리지 앞 선수단 버스와 팬들':'코밤 훈련장과 재활실'
-   actors=cast(model,night)
    buttons=new Map()
    voices.replaceChildren()
    for(const a of actors){
@@ -265,9 +339,11 @@ const World=(()=>{
     buttons.set(a,b)
     voices.append(b)
    }
-   scene=WorldScene.mount(find('.cw-air'),art.bus,actors,{night,winter,rain,paused,rest:model.rest,away:fixture?.us===1},place)
+   const packing=!practicePreview&&model.packing&&drill!=='travel'
+   scene=WorldScene.mount(find('.cw-air'),art.bus,actors,{night,winter,rain,paused,previous,seed,drill,packing,away:fixture?.us===1,bridge:art.bridge},place)
    modes()
-   speak(actors.find(a=>a.key===key&&a.pos)||actors.find(a=>a.pos&&a.hint)||actors[0])
+   speak(actors.find(a=>a.key===key&&(a.pos||night))||actors.find(a=>a.pos&&a.hint)||actors.find(a=>a.pos))
+   if(night&&selected?.key===key&&previous?.dialog)find('.cw-line').textContent=previous.dialog
    refreshFaces()
   }
   function refreshFaces(){
@@ -277,10 +353,12 @@ const World=(()=>{
   }
   function update(){
    model=data(save,squad)
-   if(model.today!==lastDate){manual=null;lastDate=model.today}
+   if(model.today!==lastDate||model.scope!==lastScope){manual=null;practicePreview='';otherMatch=false;lastDate=model.today}
    visit(manual??model.isMatch)
   }
 
+   preview.onclick=()=>{otherMatch=!otherMatch;visit(true)}
+   choice.onchange=()=>{practicePreview=choice.value;visit(false)}
    places.forEach((b,i)=>b.onclick=()=>{manual=!!i;visit(manual)})
    follow.onclick=()=>{manual=manual===null?current:null;visit(manual??model.isMatch)}
    marks.onclick=()=>{quiet=!quiet;modes()}
@@ -291,7 +369,7 @@ const World=(()=>{
    }
   const reduce=e=>{if(e.matches){paused=true;modes()}}
   reduced.addEventListener('change',reduce)
-  active={update,refreshFaces,destroy(){scene?.destroy();reduced.removeEventListener('change',reduce)}}
+  active={update,refreshFaces,destroy(){remember();scene?.destroy();reduced.removeEventListener('change',reduce)}}
   update()
  }
  return {open,close,assets,update:()=>active?.update(),refreshFaces:()=>active?.refreshFaces()}
