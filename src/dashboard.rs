@@ -1,6 +1,6 @@
 //! The UI is embedded and receives typed JSON. No TCP server, remote page,
 //! shell commands or WebView host objects are exposed.
-use crate::{Update, fonts, sources::Sources};
+use crate::{Update, fonts, savegame::youth, sources::Sources, training_view};
 use anyhow::{Result, ensure};
 use std::{
     path::Path,
@@ -24,6 +24,9 @@ fn document() -> String {
         .replace("/*STYLE*/", include_str!("../web/style.css"))
         .replace("/*ANALYSIS*/", include_str!("../web/analysis.js"))
         .replace("/*FONTS*/", include_str!("../web/fonts.js"))
+        .replace("/*YOUTH*/", include_str!("../web/youth.js"))
+        .replace("/*TRAINING_STYLE*/", include_str!("../web/training.css"))
+        .replace("/*TRAINING*/", include_str!("../web/training.js"))
         .replace("/*REPLAY*/", include_str!("../web/replay.js"))
         .replace("/*MATCHDAY_STYLE*/", include_str!("../web/matchday.css"))
         .replace("/*MATCHDAY*/", include_str!("../web/matchday.js"))
@@ -164,9 +167,20 @@ fn send(web: &ICoreWebView2, data: &impl serde::Serialize) -> Result<()> {
     Ok(())
 }
 
-// The embedded page can only persist an exact installed family or reset it.
-// Keep the list in the UI process, outside snapshots and exported HTML.
-fn font_settings(web: &ICoreWebView2, dir: &Path) -> Result<i64> {
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum Request {
+    Youth(youth::Request),
+    Training(training_view::Request),
+}
+
+// The embedded page can send a font choice or a typed request.
+// It cannot supply file paths or patch locations.
+fn settings_bridge(
+    web: &ICoreWebView2,
+    dir: &Path,
+    requests: mpsc::SyncSender<Option<Request>>,
+) -> Result<i64> {
     let families = fonts::installed();
     let selected = fonts::load(dir, &families);
     let initial = serde_json::json!({
@@ -174,8 +188,8 @@ fn font_settings(web: &ICoreWebView2, dir: &Path) -> Result<i64> {
         "font_family": selected.font_family,
     });
     let folder = dir.to_owned();
-    let handler =
-        webview2_com::WebMessageReceivedEventHandler::create(Box::new(move |sender, args| {
+    let handler = webview2_com::WebMessageReceivedEventHandler::create(Box::new(
+        move |sender, args| {
             let (Some(sender), Some(args)) = (sender, args) else {
                 return Ok(());
             };
@@ -189,6 +203,19 @@ fn font_settings(web: &ICoreWebView2, dir: &Path) -> Result<i64> {
                 args.WebMessageAsJson(&mut payload)?;
             }
             let json = webview2_com::take_pwstr(payload);
+            if let Ok(request) = serde_json::from_str::<Request>(&json) {
+                let channel = match &request {
+                    Request::Youth(_) => "youth",
+                    Request::Training(_) => "training",
+                };
+                if requests.try_send(Some(request)).is_err() {
+                    let _ = send(
+                        &sender,
+                        &serde_json::json!({(channel):{"error":"작업이 진행 중입니다. 잠시 후 다시 시도하세요."}}),
+                    );
+                }
+                return Ok(());
+            }
             let Some(choice) = fonts::parse(&json, &families) else {
                 return Ok(());
             };
@@ -198,7 +225,8 @@ fn font_settings(web: &ICoreWebView2, dir: &Path) -> Result<i64> {
                 &serde_json::json!({"font_saved":saved,"font_family":choice.font_family}),
             );
             Ok(())
-        }));
+        },
+    ));
     let mut token = 0;
     unsafe { web.add_WebMessageReceived(&handler, &mut token)? };
     send(web, &initial)?;
@@ -280,7 +308,31 @@ pub fn show(rx: &Receiver<Update>, dir: &Path) -> Result<()> {
         web.NavigateToString(&HSTRING::from(document()))?;
         ensure!(webview2_com::wait_with_pump(ready)?, "분석 화면 로드 실패");
         web.remove_NavigationCompleted(token)?;
-        let font_token = font_settings(&web, dir)?;
+        // Repacking can take several seconds. Keep all file work off the
+        // WebView thread, serialized and isolated from the collector.
+        let (requests, jobs) = mpsc::sync_channel(4);
+        let (results, replies) = mpsc::channel();
+        let settings_token = settings_bridge(&web, dir, requests.clone())?;
+        let data_dir = dir.to_path_buf();
+        let file_worker = std::thread::spawn(move || {
+            let mut session = youth::Session::default();
+            while let Ok(Some(request)) = jobs.recv() {
+                let result = match request {
+                    Request::Youth(request) => {
+                        let reply = session
+                            .handle(request)
+                            .unwrap_or_else(|err| serde_json::json!({"error":format!("{err:#}")}));
+                        serde_json::json!({"youth":reply})
+                    }
+                    Request::Training(request) => {
+                        serde_json::json!({"training":request.handle(&data_dir)})
+                    }
+                };
+                if results.send(result).is_err() {
+                    break;
+                }
+            }
+        });
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         SetTimer(Some(hwnd), 1, 140, None);
         let mut visible = true;
@@ -298,6 +350,9 @@ pub fn show(rx: &Receiver<Update>, dir: &Path) -> Result<()> {
                     controller.SetBounds(rect)?;
                     bounds = rect;
                 }
+                while let Ok(reply) = replies.try_recv() {
+                    send(&web, &reply)?;
+                }
                 while let Ok(update) = rx.try_recv() {
                     if let Some(table) = update.table {
                         send(&web, &table)?;
@@ -314,9 +369,11 @@ pub fn show(rx: &Receiver<Update>, dir: &Path) -> Result<()> {
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
-        let _ = web.remove_WebMessageReceived(font_token);
+        let _ = web.remove_WebMessageReceived(settings_token);
         let _ = web.remove_DocumentTitleChanged(title_token);
         let _ = controller.Close();
+        let _ = requests.send(None);
+        let _ = file_worker.join();
     }
     Ok(())
 }
@@ -324,6 +381,20 @@ pub fn show(rx: &Receiver<Update>, dir: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accepts_only_typed_local_requests() {
+        for request in [
+            serde_json::json!({"youth":"preview"}),
+            serde_json::json!({"training":"list"}),
+            serde_json::json!({"training":"preview","file":"테스트.fm","id":2}),
+            serde_json::json!({"training":"store","scope":"1/테스트.fm",
+                "prefs":{"labels":{"203":"훈련"},"notes":[],"references":{},"exceptions":{}}}),
+        ] {
+            assert!(serde_json::from_str::<Request>(&request.to_string()).is_ok());
+        }
+        assert!(serde_json::from_str::<Request>(r#"{"training":"list","path":"x"}"#).is_err());
+    }
 
     #[test]
     fn export_embeds_analysis_and_omits_source_names() -> Result<()> {
@@ -339,12 +410,14 @@ mod tests {
         });
         let snapshot = serde_json::json!({
             "source":"test-career.fm", "baseline":"test-roster.html", "baseline_modified_unix_ms":1,
-            "management":{"schema":1,"recovery_table_read":true,"injury_history_table_read":true,
-                "complaints_available":false,"training":{"weeks":[],"groups":{"added_units":[],
+            "management":{"schema":5,"recovery_table_read":true,"injury_history_table_read":true,
+                "training_error":"private parser error","complaints_available":false,"training":{"weeks":[],"groups":{"added_units":[],
                 "mentoring":[{"id":1,"name":"private group","members":[]}]}}},
             "players":[{"uid":1,"name":"Public name","team_id":1,"birth_year":2000,"ca":80,"pa":99,
                 "condition_candidate":1000,"sharpness_candidate":1500,
                 "management":{"condition_raw_hint":1500,"sharpness_raw_hint":1000,"fatigue_raw_hint":-5,
+                    "training_satisfaction_hint":{"score_raw":-30,"grade_hint":"매우 만족","reason_code_raw":52,
+                        "reason_hint":"private reason","state_raw":0,"modifier_raw":-10},
                     "medical":{"history":[{"type_code":2,"start":"2023-07-01","days":7}]}},
                 "identity":{"full_name":"private full name","baseline":true,"linked_teams":[1],"relation":"first_team"},
                 "profile":{"positions":{},"attributes":{},"trait_bits":[33],"trait_hints":{"33":"private trait"}}}],
@@ -353,6 +426,10 @@ mod tests {
         });
         std::fs::write(dir.join("squad.json"), roster.to_string())?;
         std::fs::write(dir.join("save_squad.json"), snapshot.to_string())?;
+        let cached = serde_json::to_value(Sources::open(&dir).snapshot)?;
+        let hint = &cached["players"][0]["management"]["training_satisfaction_hint"];
+        assert_eq!(hint["grade_hint"], "무난");
+        assert_eq!(hint["complaint_hint"], "past");
         export(&dir)?;
         let html = std::fs::read_to_string(dir.join("analysis.html"))?;
         for file in ["squad.json", "save_squad.json", "analysis.html"] {
@@ -361,6 +438,8 @@ mod tests {
         std::fs::remove_dir(dir)?;
         assert!(html.contains(include_str!("../web/analysis.js")));
         assert!(html.contains(include_str!("../web/fonts.js")));
+        assert!(html.contains(include_str!("../web/training.js")));
+        assert!(html.contains(include_str!("../web/training.css")));
         assert!(html.contains(include_str!("../web/replay.js")));
         assert!(html.contains(include_str!("../web/matchday.js")));
         assert!(html.contains(include_str!("../web/matchday.css")));
@@ -368,6 +447,8 @@ mod tests {
         assert!(html.contains(include_str!("../web/rematch.css")));
         assert!(html.contains(concat!("FM20 Companion ", env!("CARGO_PKG_VERSION"))));
         assert!(!html.contains("/*VERSION*/"));
+        assert!(!html.contains("private reason"));
+        assert!(!html.contains(r#""complaint_hint":"#));
         assert!(!html.contains(r#""font_options":"#));
         assert!(html.contains(r#""day_code":1"#));
         assert!(html.contains(r"\u003cBlue \u0026 Green\u003e"));
@@ -377,6 +458,7 @@ mod tests {
         assert!(!html.contains("private full name"));
         assert!(!html.contains("private trait"));
         assert!(!html.contains("private group"));
+        assert!(!html.contains("private parser error"));
         assert!(!html.contains(r#""fatigue_raw_hint":"#));
         assert!(!html.contains(r#""medical":"#));
         assert!(!html.contains("/*REPORT*/"));

@@ -542,7 +542,32 @@ button.phase[aria-pressed=true] b{color:var(--accent)}
 #fontButton b{font:600 17px/1 "Segoe UI",sans-serif;letter-spacing:-.05em;color:inherit}
 #fontButton:hover,#fontClose:hover,#fontReset:hover{color:var(--accent)}
 #fontDialog{margin:auto;width:min(456px,calc(100% - 24px));max-height:calc(100dvh - 24px);padding:20px 22px 18px;border-radius:12px;border:1px solid var(--edge);background:var(--side);color:var(--text);font:14px/1.4 var(--system-font);box-shadow:0 20px 60px #0006}
-#fontDialog::backdrop{background:rgb(3 10 20 / 68%)}
+#fontDialog::backdrop,#youthDialog::backdrop{background:rgb(3 10 20 / 68%)}
+#openYouth{margin-left:8px;padding:4px;color:var(--accent);font-weight:650}
+#openYouth:hover{text-decoration:underline;text-underline-offset:3px}
+#youthDialog{margin:auto;width:min(570px,calc(100% - 24px));max-height:calc(100dvh - 24px);padding:22px 24px 18px;border-radius:12px;border:1px solid var(--edge);background:var(--side);color:var(--text);font:14px/1.55 var(--system-font);box-shadow:0 20px 60px #0006}
+.youth-head,.youth-settings,.youth-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.youth-head small{color:var(--focus)}
+#youthSource{font-size:13px;color:var(--muted);margin:4px 0 12px;overflow-wrap:anywhere}
+.youth-settings{margin:16px 0 10px;font-weight:650}
+#youthRate{min-width:85px}
+#youthCount{margin-left:auto;color:var(--accent);font-size:13px}
+.youth-list{max-height:clamp(105px,calc(100dvh - 394px),248px);overflow:auto;border:1px solid var(--border);border-radius:6px;margin-bottom:8px}
+.youth-list td,.youth-list th{padding-block:6px}
+.youth-list td:first-child{white-space:normal}
+.youth-list td:last-child{color:var(--accent);font-weight:650}
+.youth-note,#youthStatus:not(:empty){margin-top:12px;font-size:13px}
+#youthStatus{color:var(--focus);overflow-wrap:anywhere}
+.youth-actions{justify-content:flex-end;margin-top:18px}
+.youth-actions button{background:var(--field);font-weight:650;padding:9px 14px;border-radius:6px}
+.youth-actions button:hover:enabled{background:var(--hover)}
+#youthCopy{background:var(--accent);color:var(--base)}
+#youthCopy:hover:enabled{background:#94f3e0}
+#youthCopy:focus-visible{outline-color:var(--ink);outline-offset:2px}
+@media(max-height:580px),(max-width:560px){
+ #youthDialog{padding:14px;font-size:13px}
+ .youth-settings,.youth-actions{margin-top:10px}
+}
 .font-head,.font-actions,.font-search,#fontPreview>div,#fontList label{display:flex;align-items:center;gap:9px}
 .font-head,#fontPreview>div{justify-content:space-between}
 .font-head h2{font-size:19px}

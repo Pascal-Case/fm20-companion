@@ -11,6 +11,8 @@ const page=read('index.html').replace('/*STYLE*/',read('style.css'))
   .replace('/*ANALYSIS*/',read('analysis.js')).replace('/*FONTS*/',read('fonts.js')).replace('/*REPLAY*/',read('replay.js'))
   .replace('/*MATCHDAY_STYLE*/',read('matchday.css')).replace('/*MATCHDAY*/',read('matchday.js'))
   .replace('/*REMATCH_STYLE*/',read('rematch.css')).replace('/*REMATCH*/',read('rematch.js'))
+  .replace('/*YOUTH*/',read('youth.js'))
+  .replace('/*TRAINING_STYLE*/',read('training.css')).replace('/*TRAINING*/',read('training.js'))
   .replace('/*APP*/',read('app.js'))
 
 function snapshot(n){
@@ -292,6 +294,71 @@ test('Dashboard keyboard, snapshot and layout regressions',async t=>{
     assert.equal(await el('.game .competition').count(),3)
   })
   assert.deepEqual(issues,[])
+})
+
+test('Youth ratings require a native preview and a separate request to write a copy',async t=>{
+ const browser=await chromium.launch({executablePath:process.env.QA_BROWSER||undefined})
+ t.after(()=>browser.close())
+ const p=await browser.newPage({viewport:{width:760,height:540},offline:true})
+ const issues=[]
+ p.on('request',r=>issues.push(r.url()))
+ p.on('pageerror',e=>issues.push(e.message))
+ await p.evaluate(()=>{
+  window.chrome??={}
+  window.requests=[]
+  window.chrome.webview={addEventListener(){},postMessage(value){window.requests.push(value)}}
+ })
+ await p.setContent(page)
+ const load=v=>p.evaluate(x=>receive(x),v)
+ const requests=()=>p.evaluate(()=>window.requests)
+ const el=s=>p.locator(s)
+ const dialog=el('#youthDialog')
+ const preview={source:'<test>.fm',date:'2025-02-03',applied:0,
+   nations:[{name:'<Example>',before:150},...Array(120).fill({name:'테스트',before:100})],
+   options:[20,30].map(percent=>({percent,changed:121,after:[150*(100-percent)/100,...Array(120).fill(100-percent)]}))}
+ await load(snapshot(3))
+ await el('[data-page=players]').click()
+ assert.deepEqual(await requests(),[])
+ await el('#openYouth').click()
+ assert.deepEqual(await requests(),[{youth:'preview'}])
+ assert.ok(await el('#youthCopy').isHidden())
+ await load({youth:{preview,ticket:42}})
+ assert.equal(await el('#youthRows tr:first-child td:first-child').innerText(),'<Example>')
+ assert.equal(await el('#youthRows tr:first-child td:last-child').innerText(),'120')
+ assert.equal(await el('#youthSource').innerText(),'<test>.fm · 2025-02-03 저장')
+ assert.ok(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth && d.scrollHeight<=d.clientHeight))
+ await el('#youthRate').selectOption('30')
+ assert.equal(await el('#youthRows tr:first-child td:last-child').innerText(),'105')
+ await p.keyboard.press('Escape')
+ assert.ok(await dialog.isHidden())
+ assert.deepEqual(await requests(),[{youth:'preview'}])
+ await el('#openYouth').click()
+ await load({youth:{preview,ticket:43}})
+ await el('#youthRate').selectOption('30')
+ await el('#youthCopy').click()
+ assert.deepEqual((await requests()).at(-1),{youth:'copy',ticket:43,percent:30})
+ assert.ok(await el('#youthCopy').isDisabled())
+ await p.keyboard.press('Escape')
+ assert.ok(await dialog.isVisible())
+ await load({youth:{error:'저장본이 바뀌었습니다'}})
+ assert.ok(await el('#youthCopy').isHidden())
+ await el('#youthRetry').click()
+ await load({youth:{preview,ticket:44}})
+ await el('#youthCopy').click()
+ await load({youth:{file:'Youth-20-test.fm'}})
+ assert.match(await el('#youthStatus').innerText(),/Companion.*Youth-20-test.fm/)
+ assert.ok(await el('#youthCopy').isHidden())
+ await el('#youthClose').click()
+ await el('#openYouth').click()
+ await load({youth:{preview:{...preview,applied:20,options:[]},ticket:45}})
+ assert.ok(await el('#youthCopy').isHidden())
+ assert.match(await el('#youthStatus').innerText(),/중복/)
+ await el('#youthClose').click()
+ await el('[data-page=match]').click()
+ await load({...snapshot(3),static:true})
+ await el('[data-page=players]').click()
+ assert.equal(await el('#openYouth').count(),0)
+ assert.deepEqual(issues,[])
 })
 
 test('Desktop font preview, cancellation, acknowledgement and reset',async t=>{
@@ -904,6 +971,180 @@ test('Rematch freezes both fixtures until close, accepts the newest refresh and 
   assert.equal(await get('.game').count(),0)
   assert.match(await get('#warning').innerText(),/새 저장본/)
   assert.equal(await p.evaluate(()=>document.activeElement.id),'league')
+})
+
+test('Training management handles references, exceptions, notes, and isolated save previews',async t=>{
+  const browser=await chromium.launch({executablePath:process.env.QA_BROWSER||undefined})
+  t.after(()=>browser.close())
+  const p=await browser.newPage({offline:true,viewport:{width:1120,height:800}})
+  p.setDefaultTimeout(4000)
+  const errors=[]
+  p.on('pageerror',e=>errors.push(e.message))
+  p.on('request',r=>errors.push(r.url()))
+  await p.setContent(page)
+  const data=snapshot(1),names=['주1 가벼운','주1 빡센','주2 가벼운','주2 빡센','주1 가벼운']
+  const weeks=names.map((name,i)=>({name,start:['2024-11-04','2024-11-11','2024-11-18','2024-11-25','2024-12-02'][i],
+    sessions:[[101,i===4?11:202,11],[103,777,105],[11,i===2||i===3?14:11,11],[10,11,11],[302,11,105],[11,13,11],[10,11,11]]}))
+  weeks[1].sessions[0]=[102,203,401]
+  Object.assign(data.save,{club_id:1,source:'A.fm',imported_unix_ms:1000,
+    management:{as_of:'2024-11-05',training:{weeks},club_matches_28d:1}})
+  data.save.players[0].management={condition_pct:83,sharpness_pct:72,training:{focus_code:15,focus_hint:'슈팅'},medical:{recovery_hint:{stage_hint:'재활'}},
+    training_satisfaction_hint:{score_raw:0,grade_hint:'무난',complaint_hint:null,reason_code_raw:71,reason_hint:'최근 훈련 세션에 만족',state_raw:3,modifier_raw:0},
+    club_appearances:{played_7d:1,starts_7d:1,played_14d:1,starts_14d:1,played_28d:1,starts_28d:1}}
+  data.save.players[1].management={training_satisfaction_hint:{score_raw:-20,previous_score_raw:-38,
+    grade_hint:'무난',complaint_hint:'past',reason_code_raw:52,reason_hint:'훈련 수준 낮음',state_raw:3,modifier_raw:0}}
+  await p.evaluate(d=>{
+    window.chrome=window.chrome||{}
+    window.savedTraining={}
+    window.requests=[]
+    window.chrome.webview={postMessage:r=>{
+      if(r.training==='list')return setTimeout(()=>receive({training:{kind:'list',files:['A.fm','B.fm','C.fm'],saved:structuredClone(window.savedTraining)}}),0)
+      if(r.training==='store'){
+        window.savedTraining[r.scope]=structuredClone(r.prefs)
+        return setTimeout(()=>receive({training:{kind:'stored',scope:r.scope}}),0)
+      }
+      window.requests.push(r)
+    }}
+    receive(d)
+  },data)
+  const el=s=>p.locator(s)
+  const click=s=>el(s).click()
+  await click('[data-page=training]')
+  await el('#ref-0:enabled').waitFor()
+  assert.equal(await el('.tr-slot').count(),42)
+  assert.equal(await el('.tr-day[aria-current=date]').count(),1)
+  assert.equal(await el('#trWeek option').count(),5)
+  await el('#trNext').press('Enter')
+  assert.equal(await el('#trWeek').inputValue(),'1')
+  await click('#trToday')
+  assert.match(await el('.tr-week').last().innerText(),/팀 결속력\*[\s\S]*기본 일정으로 추정/)
+  await click('#trCodes summary')
+  await el('[data-code="401"]').fill('직접 확인')
+  await el('[data-code="777"]').fill('훈련 & 확인')
+  await click('#trLabels')
+  await el('#trLabels:enabled').waitFor()
+  assert.match(await el('.tr-week').first().innerText(),/훈련 & 확인/)
+  assert.match(await el('.tr-week').last().innerText(),/직접 확인/)
+  await click('#ref-0')
+  await el('#ref-0:enabled').waitFor()
+  await el('#trWeek').selectOption('4')
+  assert.match(await el('.tr-alert').innerText(),/다이렉트 공격 누락/)
+  await click('#accept-4')
+  await el('#accept-4:enabled').waitFor()
+  assert.equal(await el('.tr-alert').count(),0)
+  assert.match(await el('.tr-compare').innerText(),/허용한 조정/)
+  await click('#tr-players')
+  await el('#trOrder').selectOption('satisfaction')
+  assert.match(await el('#trTotal').innerText(),/3명 · 만족도 판독 2명/)
+  assert.match(await el('#trPlayers tr').first().innerText(),/Player B.*-38 → -20 · 무난.*과거 불만.*52 · 훈련 수준 낮음/)
+  assert.match(await el('#trPlayers tr').nth(1).innerText(),/가나다.*0 · 무난.*부상·재활 중.*71 · 최근 훈련 세션에 만족/)
+  assert.match(await el('#trPlayers tr').last().innerText(),/Player C.*—/)
+  await el('#trGroup').selectOption('rehab')
+  assert.equal(await el('#trPlayers tr').count(),1)
+  assert.match(await el('#trPlayers').innerText(),/83%.*72%.*1 \/ 1.*슈팅.*재활/)
+  await click('#tr-notes')
+  assert.equal(await el('.tr-reason').count(),1)
+  assert.deepEqual(await el('.tr-totals b').allTextContents(),['현재 불만 0명','과거 불만 1명'])
+  assert.doesNotMatch(await el('.tr-reasons').innerText(),/최근 훈련 세션에 만족/)
+  assert.match(await el('.tr-reason').innerText(),/Player B[\s\S]*훈련 수준 낮음/)
+  const mixed=structuredClone(data)
+  const cases=[
+    ['Current',-34,'불만',52,'current',1],
+    ['History',-33,'무난',52,'past',1],
+    ['Request',-24,'무난',31,'past_request',1],
+    ['Injury',0,'무난',52,'uncertain',1],
+    ['Unknown',26,null,52,'uncertain',1],
+    ['Youth',-38,'불만',52,'current',2],
+    ['Satisfied',54,'매우 만족',71,null,1],
+  ]
+  mixed.save.players=cases.map(([name,score_raw,grade_hint,reason_code_raw,complaint_hint,team_id],i)=>({
+    uid:10+i,name,team_id,management:{
+      training_satisfaction_hint:{score_raw,grade_hint,reason_code_raw,complaint_hint,state_raw:0,modifier_raw:0,
+        reason_hint:({31:'수비 전술 훈련 추가 요청',52:'훈련 수준 낮음',71:'최근 훈련 세션에 만족'})[reason_code_raw]},
+      medical:{recovery_hint:name==='Injury'?{stage_hint:'치료'}:null}
+    }
+  }))
+  await p.evaluate(d=>receive(d),mixed)
+  assert.deepEqual(await el('.tr-totals b').allTextContents(),['현재 불만 1명','과거 불만 1명','과거 요청 1명','시점 미확인 2명'])
+  assert.deepEqual(await el('.tr-reason > b').allTextContents(),['Current','History','Request','Injury','Unknown'])
+  assert.deepEqual(await el('.tr-reason .tr-timing').allTextContents(),['현재 불만','과거 불만','과거 요청','시점 미확인','시점 미확인'])
+  assert.match(await el('.tr-reason').nth(2).innerText(),/수비 전술 훈련 추가 요청.*단일 사례/)
+  assert.match(await el('.tr-reason').nth(3).innerText(),/부상·재활 중/)
+  assert.match(await el('.tr-reason').nth(4).innerText(),/등급 미확인/)
+  await p.setViewportSize({width:320,height:610})
+  assert.equal(await el('.tr-reasons').evaluate(e=>e.scrollWidth<=e.clientWidth+1),true)
+  await p.setViewportSize({width:1120,height:800})
+  await click('#tr-players')
+  await el('#trGroup').selectOption('all')
+  assert.match(await el('#trTotal').innerText(),/현재 불만 2명 · 과거 불만 1명/)
+  assert.equal(await el('#trPlayers [data-timing=current]').count(),2)
+  assert.match(await el('#trPlayers').innerText(),/54 · 매우 만족/)
+  await el('#trQuery').fill('History')
+  assert.match(await el('#trTotal').innerText(),/현재 불만 0명 · 과거 불만 1명/)
+  await el('#trQuery').fill('')
+  await click('#tr-notes')
+  await p.evaluate(d=>receive(d),data)
+  assert.deepEqual(await el('.tr-totals b').allTextContents(),['현재 불만 0명','과거 불만 1명'])
+  assert.equal(await el('.tr-note').count(),0)
+  await el('#trNote').fill('<b>훈련 수준</b>')
+  await click('#trAdd')
+  await el('.tr-note').waitFor()
+  assert.match(await el('.tr-note').innerText(),/<b>훈련 수준<\/b>/)
+  assert.equal(await el('#trNote').inputValue(),'')
+  const frame={state:'collecting',expires_unix_ms:Date.now()+60000,last_success_unix_ms:Date.now(),
+    sources:{save_file:'A.fm',save_imported_unix_ms:1000,save_status:'저장 기준'},
+    lines:[{x:42,y:90,text:'선수가 훈련 수준에 대해서 불만을 표시했습니다.'},
+      {x:42,y:140,text:'가나다, Player B 모두 현재 훈련에 불만족스럽다고 합니다. 대부분 현재 받고 있는 훈련 수준이 낮아서 불만이다.'}]}
+  await el('#trNote').fill('작성 중')
+  await p.evaluate(f=>receive({...f,expires_unix_ms:2}),frame)
+  await p.evaluate(f=>receive({...f,sources:{...f.sources,save_file:'C.fm'}}),frame)
+  assert.equal(await el('#trStoreMail').count(),0)
+  await p.evaluate(f=>receive(f),frame)
+  assert.match(await el('#trMail').innerText(),/다수의 사유 · 훈련 수준이 낮음/)
+  assert.equal(await el('.tr-note').count(),1)
+  await click('#trStoreMail')
+  assert.match(await el('#trMessage').innerText(),/메일 날짜/)
+  await el('#trMailDate').fill('2024-11-04')
+  await p.evaluate(f=>receive(f),frame)
+  await click('#trStoreMail')
+  await el('#trStoreMail:enabled').waitFor()
+  assert.equal(await el('#trNote').inputValue(),'작성 중')
+  assert.equal(await el('.tr-note').count(),3)
+  assert.match(await el('.tr-note').first().innerText(),/개인 사유 미확인/)
+  await click('#trStoreMail')
+  assert.match(await el('#trMessage').innerText(),/이미 기록/)
+  await click('#tr-calendar')
+  for(const [width,height] of [[320,610],[760,540],[1410,890]]){
+    await p.setViewportSize({width,height})
+    assert.ok(await el('main').evaluate(e=>e.scrollWidth<=e.clientWidth+1))
+    assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1))
+  }
+  await el('#trSource').selectOption('B.fm')
+  assert.equal(await el('.tr-week').count(),0)
+  await el('#trSource').selectOption('C.fm')
+  await p.evaluate(d=>receive({training:{kind:'preview',id:window.requests[0].id,save:{...d.save,source:'B.fm'}}}),data)
+  assert.equal(await el('.tr-week').count(),0)
+  await p.evaluate(d=>receive({training:{kind:'preview',id:window.requests[1].id,save:{...d.save,source:'C.fm',
+    management:{as_of:'2024-11-05',training_error:'구단 불일치'}}}}),data)
+  assert.match(await el('main').innerText(),/구단 불일치/)
+  await click('#trRefresh')
+  await p.evaluate(()=>receive({training:{kind:'preview',id:window.requests[2].id,error:'저장 중'}}))
+  assert.match(await el('#trStatus').innerText(),/갱신 보류.*C.fm.*마지막 성공/)
+  assert.match(await el('main').innerText(),/저장 중/)
+  await click('#tr-players')
+  assert.match(await el('#trPlayers').innerText(),/83%/)
+  await click('#tr-notes')
+  assert.equal(await el('.tr-note').count(),0)
+  assert.equal(await el('#trMailDate').count(),0)
+  await el('#trSource').selectOption('')
+  assert.equal(await el('.tr-note').count(),3)
+  await p.evaluate(d=>receive({...d,save:{...d.save,imported_unix_ms:2000}}),data)
+  assert.equal(await el('#trMailDate').count(),0)
+  await click('#tr-calendar')
+  await p.evaluate(d=>receive({...d,static:true}),data)
+  assert.ok(await el('[data-page=training]').isHidden())
+  assert.equal(await el('.tr-week').count(),0)
+  assert.deepEqual(errors,[])
 })
 
 test('Rematch downgrades to accessible lists for unverified roles and partial records',async t=>{

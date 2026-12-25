@@ -105,9 +105,15 @@ function rememberMatch(){
 }
 
 function receive(v){
+ if('training' in v)return Training.receive(v.training)
+ if('youth' in v)return Youth.receive(v.youth)
  if('font_options' in v || 'font_saved' in v)return FontPicker.receive(v)
  if(Rematch.defer(v))return
- if(v.static)offline=true
+ if(v.static){
+  offline=true
+  document.querySelector('[data-page=training]').hidden=true
+  if(page==='training')page='match'
+ }
  if('squad' in v){
   // Keep the original input and composition session alive across WebView messages.
   if(composing){deferred=v;return}
@@ -115,6 +121,7 @@ function receive(v){
   rememberMatch()
   logos=v.logos||{}
   squad=v.squad; save=v.save; games=save?.history?.matches||[]; trends=v.trends||{}
+  Training.observe(null)
   const title=`FM20 Companion /*VERSION*/ · ${save?.history?games.length+'경기':'경기 분석 대기'} · ${squad?.players?.length??0}명`
   if(document.title!==title)document.title=title
   if(filters.league && !games.some(f=>f.competition===filters.league))filters.league=''
@@ -128,6 +135,7 @@ function receive(v){
    if(active?.includes('data-jump') && $('olderGames'))$('olderGames').open=true
    $('table').scrollTop=offset[0];$('table').scrollLeft=offset[1];$('player').scrollTop=offset[2]
   }else if(page==='match')render()
+  else if(page==='training')Training.update()
   if(active && active!=='#query')focusControl(document.querySelector(active)||$('profileName')||$('query')||$('latest'))
  }else if(v.observed_history){
   observedHistory=v.observed_history
@@ -135,7 +143,10 @@ function receive(v){
   if(deferred)deferred.trends=v.trends
   trends=v.trends
   if(page==='players')updateTrend()
- }else statusData=v
+ }else{
+  statusData=v
+  Training.observe(v)
+ }
  status()
 }
 
@@ -151,6 +162,7 @@ function status(){
  write($('warning'),warnings.join('   ·   '))
  if(page==='live')updateLive(c)
  if(page==='source')updateSources(c)
+ if(page==='training')Training.status()
 }
 
 function render(){
@@ -159,6 +171,7 @@ function render(){
  $('page').className=page
  if(page==='match')matches()
  if(page==='players')players()
+ if(page==='training')Training.open()
  if(page==='live')live()
  if(page==='source')sources()
 }
@@ -486,7 +499,9 @@ function players(){
  $('page').innerHTML=`<section class="roster"><div class="toolbar"><h1>선수단 <span id="count"></span></h1>
  <label class="search">${searchIcon}<input id="query" value="${esc(query)}" type="search" placeholder="선수 이름 검색" aria-label="선수 이름 검색"></label>
  <select id="group" aria-label="선수 필터">${groups.map(([k,t])=>`<option value="${k}" ${group===k?'selected':''}>${t}</option>`).join('')}</select></div>
- <div class="hint"><span id="rangeHint"></span><br><span id="abilityHint"></span><button id="moreColumns">다른 열 보기 →</button></div>
+ <div class="hint"><span id="rangeHint"></span><br><span id="abilityHint"></span>
+ ${!offline && window.chrome?.webview?'<button id="openYouth" aria-haspopup="dialog" aria-controls="youthDialog">유망주 생성 조정</button>':''}
+ <button id="moreColumns">다른 열 보기 →</button></div>
  <div class="scroll" id="table" tabindex="-1"></div></section><aside id="player" tabindex="-1"></aside>`
  updateHint()
  playerTable()
@@ -831,7 +846,9 @@ document.addEventListener('click',e=>{
  const b=e.target.closest('button,tr[data-select]')
  if(!b)return
  const d=b.dataset
+ if(d.tr)return Training.click(b)
  if(d.page)return navigate(d.page)
+ if(b.id==='openYouth')return Youth.open()
  if(b.id==='openMatchday'||b.id==='profileName'){
   GoalReplay.close(false)
   return Matchday.open(view.fixture,games,b.id==='profileName'?selectedRow?.p:null,b)
@@ -913,7 +930,7 @@ document.addEventListener('click',e=>{
  }
 })
 document.addEventListener('keydown',e=>{
- if($('fontDialog').open||$('matchday').open||e.isComposing||e.altKey||e.metaKey||e.ctrlKey)return
+ if($('fontDialog').open||$('matchday').open||$('youthDialog').open||e.isComposing||e.altKey||e.metaKey||e.ctrlKey)return
  if(e.key==='Escape'){
   if(Rematch.close(true)||GoalReplay.close(true)){e.preventDefault();return}
   if(page==='players' && rosterContext && e.target.id!=='query')backToMatch()
@@ -931,6 +948,7 @@ document.addEventListener('keydown',e=>{
 })
 document.addEventListener('change',e=>{
  const id=e.target.id
+ if(page==='training'&&id.startsWith('tr'))return Training.change(e.target)
  if(['league','venue','limit'].includes(id)){
   Rematch.close(false)
   filters[id]=id==='limit'?Number(e.target.value):e.target.value
@@ -942,6 +960,7 @@ document.addEventListener('change',e=>{
  if(id==='group'){group=e.target.value;playerTable()}
 })
 document.addEventListener('input',e=>{
+ if(page==='training'&&['trQuery','trNote','trDate'].includes(e.target.id))return Training.change(e.target)
  if(e.target.id==='query'){
   query=e.target.value
   filterPlayers()
