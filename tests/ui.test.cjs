@@ -19,7 +19,7 @@ const page=read('index.html').replace('/*STYLE*/',read('style.css'))
   .replace('/*RECORDS*/',read('records.js')).replace('/*RECORDS_VIEW*/',read('records-view.js'))
   .replace('/*RECORDS_STYLE*/',read('records.css'))
   .replace('/*TRAINING_STYLE*/',read('training.css')).replace('/*TRAINING*/',read('training.js'))
-  .replace('/*SOCIAL_STYLE*/',read('social.css')).replace('/*SOCIAL*/',read('social.js'))
+  .replace('/*SOCIAL_STYLE*/',read('social.css')).replace('/*SOCIAL*/',read('social-settings.js')+'\n'+read('social.js'))
   .replace('/*WORLD_TRAINING*/',read('world-training.js'))
   .replace('/*WORLD_DRILLS*/',read('world-drills.js'))
   .replace('/*WORLD_BRIDGE*/',read('world-bridge.js'))
@@ -2583,5 +2583,70 @@ test('Season filters, previews and match round trips isolate the automatic table
  }
  await click('[data-page=match]')
  assert.equal(await el('.game').count(),6)
+ assert.deepEqual(errors,[])
+})
+
+test('SNS preferences, published votes, legend replies and quotes stay scoped to the save',async t=>{
+ const browser=await chromium.launch({executablePath:process.env.QA_BROWSER||undefined})
+ t.after(()=>browser.close())
+ const p=await browser.newPage({viewport:{width:1280,height:880},offline:true})
+ const errors=[]
+ p.on('pageerror',e=>errors.push(e.message))
+ p.setDefaultTimeout(4500)
+ await p.setContent(page)
+ const data=snapshot(2)
+ data.save.imported_unix_ms=500
+ const fans=[['paperplane','종이 전술판','fan'],['rotationlab','두 팀 만들기','fan'],['blue_terry','존 테리','legend'],['blue_drogba','디디에 드로그바','legend'],['teamdesk','윤해준 기자','press']].map(([handle,name,role])=>({name,handle,role,voice:'경기를 분석하고 지난 글과 연결합니다.'}))
+ const settings={accounts:{},active:100,people:12,rivals:15,arguments:45,depth:3,recall:30,legends:2,spicy:30,fan_heat:2,legend_heat:1,press_heat:0,catchup:0,catchup_ai:true,second:false}
+ const feed={fans,settings,version:9,ready:false,threads:[{event:{date:'2117-08-14',key:'x',club:'첼시',logo:630,game:{home:true,opponent:'레스터',competition:'프리미어 리그',scored:4,conceded:2},players:[]},edition:{names:{blue_terry:'존 테리'}},local:{caption:'레스터전 네 골로 승리합니다.',posts:[
+  {author:'rotationlab',text:'오늘은 명단 뜨자마자 오른쪽부터 봤습니다. 드디어 셀러스!',quote:{author:'paperplane',id:42,event:'prior',date:'2117-08-11',name:'종이 전술판',text:'다음 경기 오른쪽은 워멀드 그대로.'}},
+  {author:'paperplane',parent:0,text:'오늘은 자리까지 확인했습니다 ㅋㅋ'},
+  {author:'blue_drogba',text:'오늘 마무리가 좋았어요.'},
+  {author:'blue_terry',parent:2,text:'두 골이나 내준 건요?'}
+ ]}}],analytics:{polls:{x:{question:'DCR 자리, 누가 선발로 나올까요?',labels:['Spencer Wormald','Ryan Sellears','다른 선수'],counts:[25,25,7],result:{official:true,pick:1,summary:'예상 선발 7/11 · 자리까지 7/11 · DCR 선발 Ryan Sellears'}}},records:{2117:[1,7,1,7]}},
+ activity:{trends:[{name:'Ryan Sellears',writers:8,posts:13}],friends:{rotationlab:[['paperplane',3]]},latest:{},seasons:[]}}
+ feed.threads.push({event:{key:'prior',date:'2117-08-11',club:'첼시',logo:630,players:[],sessions:[]},
+  local:{caption:'레스터전 준비 일정입니다.',posts:[{author:'paperplane',text:'다음 경기 오른쪽은 워멀드 그대로.'}]}})
+ await p.evaluate(({data,feed})=>{
+  window.chrome??={};window.requests=[];window.chrome.webview={postMessage:v=>window.requests.push(v)}
+  receive(data);navigate('social');receive({social:{...feed,id:1}})
+ },{data,feed})
+ const el=s=>p.locator(s)
+ assert.match(await el('.so-hit').innerText(),/적중.*공동 1위/)
+ assert.match(await el('.so-stream .so-embed').innerText(),/워멀드/)
+ assert.match(await el('.so-rail').innerText(),/8명 · 13개/)
+ if(process.env.SNS_SCREENSHOTS)await p.screenshot({path:'qa/x-timeline.png'})
+ await el('.so-stream [data-so-origin]').click()
+ assert.equal(await el('#so-event').inputValue(),'prior')
+ assert.match(await el('.so-stream').innerText(),/레스터전 준비 일정/)
+ await el('[data-so-tab=legend]').click()
+ assert.equal(await el('.so-stream .so-legend').count(),2)
+ await el('[data-so-settings]').click()
+ if(process.env.SNS_SCREENSHOTS)await p.screenshot({path:'qa/x-settings.png'})
+ await el('[data-sp-tab=people]').click()
+ await el('[data-sp-role]').selectOption('legend')
+ await el('[data-person=name]').fill('주장 <T>')
+ await el('[data-person=often]').check()
+ await p.evaluate(feed=>{receive({social:{updated:500}});receive({social:{...feed,id:2}})},feed)
+ assert.equal(await el('[data-person=name]').inputValue(),'주장 <T>')
+ await p.setViewportSize({width:390,height:760})
+ if(process.env.SNS_SCREENSHOTS)await p.screenshot({path:'qa/x-person.png'})
+ for(const tab of ['people','general','feed','tone']){
+   await el('[data-sp-tab='+tab+']').click()
+   assert.ok(await el('.sp-body').evaluate(n=>n.scrollWidth<=n.clientWidth+1))
+ }
+ await el('[data-pref=legend_heat]').selectOption('3')
+ await el('.sp-save').click()
+ const job=await p.evaluate(()=>window.requests.filter(v=>v.social).at(-1))
+ assert.equal(job.social,'preferences')
+ assert.equal(job.branch,9)
+ assert.equal(job.settings.legend_heat,3)
+ assert.equal(job.settings.accounts.blue_terry.name,'주장 <T>')
+ assert.equal(job.settings.accounts.blue_terry.often,true)
+ fans[2].name='주장 <T>'
+ await p.evaluate(v=>receive(v),{social:{id:job.id,saved:true,settings:job.settings,fans}})
+ assert.equal(await el('.sp-dialog').count(),0)
+ assert.match(await el('.so-stream .so-post').last().innerText(),/존 테리/)
+ assert.equal(await el('.so-stream t').count(),0)
  assert.deepEqual(errors,[])
 })

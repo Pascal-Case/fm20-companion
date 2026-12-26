@@ -35,7 +35,14 @@ fn document() -> String {
         .replace("/*TRAINING_STYLE*/", include_str!("../web/training.css"))
         .replace("/*TRAINING*/", include_str!("../web/training.js"))
         .replace("/*SOCIAL_STYLE*/", include_str!("../web/social.css"))
-        .replace("/*SOCIAL*/", include_str!("../web/social.js"))
+        .replace(
+            "/*SOCIAL*/",
+            concat!(
+                include_str!("../web/social-settings.js"),
+                "\n",
+                include_str!("../web/social.js")
+            ),
+        )
         .replace("/*WORLD_STYLE*/", include_str!("../web/world.css"))
         .replace(
             "/*WORLD_TRAINING*/",
@@ -520,6 +527,80 @@ pub fn show(rx: &Receiver<Update>, dir: &Path, roster: mpsc::SyncSender<u64>) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Load the exact embedded page without wiring a collector, API or user profile.
+    #[test]
+    #[ignore = "interactive Windows WebView2 runtime required"]
+    fn social_settings_webview2() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!(
+            "fm-social-webview-{}-{}",
+            std::process::id(),
+            crate::now()
+        ));
+        std::fs::create_dir(&dir)?;
+        unsafe {
+            CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+            let _com = Apartment;
+            let hwnd = CreateWindowExW(
+                Default::default(),
+                w!("STATIC"),
+                w!("SNS QA"),
+                WS_OVERLAPPEDWINDOW,
+                0,
+                0,
+                1300,
+                860,
+                None,
+                None,
+                None,
+                None,
+            )?;
+            let _window = Window(hwnd);
+            let controller = create_controller(hwnd, &dir)?;
+            let web = controller.CoreWebView2()?;
+            let script = r#"<script>
+            try {
+              page='social'
+              save={imported_unix_ms:7,club_id:1,source:'test.fm'}
+              render()
+              Social.receive({id:1,version:2,threads:[],fans:[{role:'legend',name:'테리',handle:'blue_terry',voice:'수비'}],settings:{active:100,people:12,depth:3,rivals:15,recall:30,arguments:45,accounts:{}}})
+              document.querySelector('[data-so-settings]').click()
+              const nav=document.querySelector('[data-sp-tab=tone]')
+              nav.click()
+              const d=document.querySelector('dialog[open]')
+              const rect=d.getBoundingClientRect()
+              document.title=rect.left>=0 && rect.right<=innerWidth+1 && rect.bottom<=innerHeight+1 &&
+                d.querySelector('[data-pref=legend_heat]') && document.activeElement?.dataset.spTab==='tone' ? 'SNS verified' : 'layout or focus error'
+            } catch(e){document.title=String(e)}
+            </script></body>"#;
+            let html = document().replace("</body>", script);
+            for width in [1280, 390] {
+                let (tx, ready) = mpsc::channel();
+                let handler = NavigationCompletedEventHandler::create(Box::new(move |_, _| {
+                    let _ = tx.send(());
+                    Ok(())
+                }));
+                let mut token = 0;
+                web.add_NavigationCompleted(&handler, &mut token)?;
+                controller.SetBounds(RECT {
+                    left: 0,
+                    top: 0,
+                    right: width,
+                    bottom: 800,
+                })?;
+                controller.SetIsVisible(true)?;
+                web.NavigateToString(&HSTRING::from(&html))?;
+                webview2_com::wait_with_pump(ready)?;
+                web.remove_NavigationCompleted(token)?;
+                let mut p = windows::core::PWSTR::null();
+                web.DocumentTitle(&mut p)?;
+                assert_eq!(webview2_com::take_pwstr(p), "SNS verified", "width {width}");
+            }
+            controller.Close()?;
+        }
+        let _ = std::fs::remove_dir_all(dir);
+        Ok(())
+    }
 
     #[test]
     fn accepts_only_typed_local_requests() {

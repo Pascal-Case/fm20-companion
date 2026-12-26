@@ -57,6 +57,7 @@
 !/web/rematch.js
 !/web/social.css
 !/web/social.js
+!/web/social-settings.js
 !/tests/
 /tests/*
 !/tests/analysis.test.cjs

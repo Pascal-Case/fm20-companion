@@ -7,10 +7,20 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{path::Path, sync::mpsc};
 
+#[path = "social_activity.rs"]
+mod activity;
 #[path = "social_ai.rs"]
 mod ai;
+#[path = "social_edition.rs"]
+mod edition;
 #[path = "social_moves.rs"]
 mod moves;
+#[path = "social_polls.rs"]
+mod polls;
+#[path = "social_replies.rs"]
+mod replies;
+#[path = "social_settings.rs"]
+mod settings;
 
 #[cfg(test)]
 #[path = "social_tests.rs"]
@@ -19,13 +29,22 @@ mod tests;
 #[derive(Deserialize)]
 #[serde(tag = "social", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
-    Feed { id: u32, revision: u64 },
+    Feed {
+        id: u32,
+        revision: u64,
+    },
+    Preferences {
+        id: u32,
+        revision: u64,
+        branch: i64,
+        settings: Box<settings::Settings>,
+    },
 }
 
 impl Request {
     pub fn id(&self) -> u32 {
         match self {
-            Self::Feed { id, .. } => *id,
+            Self::Feed { id, .. } | Self::Preferences { id, .. } => *id,
         }
     }
 }
@@ -50,6 +69,7 @@ pub fn worker(dir: &Path, results: mpsc::Sender<Value>) -> mpsc::SyncSender<Requ
 mod accounts;
 pub(crate) use accounts::profiles as world_profiles;
 use accounts::{FANS, Fan};
+pub(crate) use settings::{supporters, world_roster};
 #[path = "social_budget.rs"]
 mod budget;
 #[path = "social_news.rs"]
@@ -314,6 +334,8 @@ struct Memory {
 
 #[derive(Serialize, Deserialize)]
 struct Post {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    quote: Option<edition::Quote>,
     author: String,
     reply: bool,
     // Zero-based index in this batch. A club reply has no parent index.
@@ -323,7 +345,7 @@ struct Post {
     recall: Option<Memory>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
 struct Batch {
     caption: String,
     posts: Vec<Post>,
@@ -332,6 +354,10 @@ struct Batch {
 
 #[derive(Serialize, Deserialize)]
 struct Thread {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    edition: Option<edition::Edition>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    follow: Option<Batch>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     earlier: Vec<Batch>,
     event: Event,
@@ -346,8 +372,9 @@ fn history<'a>(prior: &'a [Thread], event: &Event, fan: &Fan) -> Vec<(&'a Event,
         .filter(|t| t.event.date < event.date)
         .filter_map(|t| {
             let post = t
-                .extra
+                .follow
                 .iter()
+                .chain(&t.extra)
                 .chain(t.earlier.iter().rev())
                 .chain([&t.local])
                 .flat_map(|b| b.posts.iter().rev())
@@ -382,13 +409,27 @@ fn history<'a>(prior: &'a [Thread], event: &Event, fan: &Fan) -> Vec<(&'a Event,
     items
 }
 
-fn local(event: Event, prior: &[Thread]) -> Thread {
+fn local(event: Event) -> Thread {
     if event.story.is_some() {
         return news::local(event);
     }
+    Thread {
+        edition: None,
+        follow: None,
+        earlier: vec![],
+        local: Batch {
+            caption: event.caption(),
+            ..Default::default()
+        },
+        event,
+        extra: None,
+    }
+}
+
+fn local_posts(event: &Event, prior: &[Thread], speakers: &[&Fan]) -> Vec<Post> {
     let mut posts = vec![];
-    for (index, fan) in FANS.iter().take(4).enumerate() {
-        let past = history(prior, &event, fan).into_iter().next();
+    for (index, fan) in speakers.iter().take(4).enumerate() {
+        let past = history(prior, event, fan).into_iter().next();
         let last = past.as_ref().and_then(|(e, _)| e.game.as_ref());
         let player = event.players.first();
         let text = if let Some(kind) = event.transfer {
@@ -423,7 +464,7 @@ fn local(event: Event, prior: &[Thread]) -> Thread {
                     g.shots, g.against
                 ),
                 2 if g.conceded == 0 && last.is_some_and(|l| l.conceded > 0) => {
-                    "지난번에 실점 얘기했는데 오늘은 깔끔하게 막았네. 이게 보고 싶었어.".into()
+                    "지난 경기와 달리 오늘은 깔끔하게 막았네. 이게 보고 싶었어.".into()
                 }
                 2 if g.conceded == 0 => format!(
                     "{}한테 슈팅은 {}개 내줬어도 실점은 0. 수비진 박수 받아라.",
@@ -478,6 +519,7 @@ fn local(event: Event, prior: &[Thread]) -> Thread {
             }
         };
         posts.push(Post {
+            quote: None,
             author: fan.handle.into(),
             reply: index % 2 == 0,
             parent: None,
@@ -485,19 +527,10 @@ fn local(event: Event, prior: &[Thread]) -> Thread {
             recall: past.map(|(_, m)| m),
         });
     }
-    Thread {
-        earlier: vec![],
-        local: Batch {
-            caption: event.caption(),
-            posts,
-            usage: None,
-        },
-        event,
-        extra: None,
-    }
+    posts
 }
 
-// Keep an exchange on local-only stories too. The parent is @boxscore's post.
+// The second speaker presents the statistics that a later speaker replies to.
 fn local_discussion(thread: &mut Thread) {
     let e = &thread.event;
     let (author, question, answer) = match (&e.game, e.transfer) {
@@ -554,6 +587,7 @@ fn local_discussion(thread: &mut Thread) {
     let posts = &mut thread.local.posts;
     let child = posts.len();
     posts.push(Post {
+        quote: None,
         author: author.into(),
         reply: false,
         parent: Some(1),
@@ -561,6 +595,7 @@ fn local_discussion(thread: &mut Thread) {
         recall: None,
     });
     posts.push(Post {
+        quote: None,
         author: posts[1].author.clone(),
         reply: false,
         parent: Some(child),
@@ -569,12 +604,23 @@ fn local_discussion(thread: &mut Thread) {
     });
 }
 
+#[cfg(test)]
 fn archive(
     db: &mut Connection,
     scope: &str,
     today: &str,
     list: Vec<Event>,
     queue: bool,
+) -> Result<Vec<Thread>> {
+    publish_events(db, scope, today, list, queue, &edition::Context::default())
+}
+fn publish_events(
+    db: &mut Connection,
+    scope: &str,
+    today: &str,
+    list: Vec<Event>,
+    queue: bool,
+    ctx: &edition::Context<'_>,
 ) -> Result<Vec<Thread>> {
     db.execute_batch(
         "CREATE TABLE IF NOT EXISTS threads(
@@ -587,6 +633,23 @@ fn archive(
     let tx = db.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     budget::init(&tx)?;
     series::import(&tx, scope)?;
+    tx.execute_batch(edition::SCHEMA)?;
+    let cfg = settings::load(&tx, scope)?;
+    let desk = edition::Desk {
+        db: &tx,
+        scope,
+        cfg: &cfg,
+        ctx,
+    };
+    if ctx.version > 0 {
+        for f in &ctx.games {
+            tx.execute(
+                "INSERT OR IGNORE INTO social_seen VALUES(?,?,?)",
+                params![scope, f.id, ctx.version],
+            )?;
+        }
+    }
+    let outcomes = polls::close(&tx, scope, ctx, today)?;
     let mut threads = Vec::<Thread>::new();
     {
         let mut select = tx.prepare(
@@ -597,16 +660,13 @@ fn archive(
         }
     }
     threads.reverse();
-    for thread in &mut threads {
-        let before = thread.local.posts.len();
-        news::match_column(thread);
-        if before != thread.local.posts.len() {
-            tx.execute(
-                "UPDATE threads SET body=? WHERE scope=? AND event=?",
-                params![serde_json::to_string(thread)?, scope, thread.event.key],
-            )?;
-        }
+    // Index legacy lines once, without inferring when they were published.
+    let mut missing=tx.prepare("SELECT body FROM threads t WHERE scope=? AND date<=? AND NOT EXISTS(SELECT 1 FROM social_lines l WHERE l.scope=t.scope AND l.event=t.event) AND json_array_length(body,'$.local.posts')>0")?;
+    for row in missing.query_map(params![scope, today], |r| r.get::<_, String>(0))? {
+        let t: Thread = serde_json::from_str(&row?)?;
+        edition::index(&tx, scope, &t, 0)?;
     }
+    drop(missing);
     // Importing an unfamiliar career should never bill a season of old matches.
     let since: String = tx.query_row(
         "SELECT COALESCE(MAX(date),?) FROM threads WHERE scope=?",
@@ -616,6 +676,30 @@ fn archive(
     // A divergent playthrough may repeat the same news on its first day.
     // Its first import stays local, without copying another branch's paid posts.
     let new_branch = threads.is_empty() && scope.contains("/branch/");
+    let mut list = list;
+    list.sort_by(|a, b| a.key.cmp(&b.key));
+    let gap: Vec<_> = list
+        .iter()
+        .filter(|e| {
+            e.game.is_some()
+                && e.date >= since
+                && e.date.as_str() <= today
+                && !threads.iter().any(|t| t.event.key == e.key)
+        })
+        .collect();
+    let returning = !threads.is_empty() && gap.len() > 1;
+    let digest = if returning && cfg.catchup == 2 {
+        let lines = gap.iter().map(|e| e.subject()).collect::<Vec<_>>();
+        gap.last().map(|e| {
+            (
+                e.key.clone(),
+                format!("지난 {}경기 · {}", lines.len(), lines.join(" / ")),
+            )
+        })
+    } else {
+        None
+    };
+    let end = gap.last().map(|e| e.date.clone());
     for e in list {
         // The same upcoming fixture, weekly rumour or form update may be seen
         // on several consecutive in-game days. Keep its first publication date.
@@ -627,12 +711,73 @@ fn archive(
         }) {
             continue;
         }
-        let mut thread = local(e, &threads);
-        let auto = queue && !new_branch && thread.event.date >= since;
-        if !auto && thread.event.story.is_none() {
-            local_discussion(&mut thread);
+        let tag = if e.story.is_some() {
+            &e.key[10..]
+        } else {
+            e.key.as_str()
+        };
+        let important = edition::major(&e) || outcomes.contains_key(&e.key);
+        let freq = cfg.frequency(&e);
+        let played = matches!(&e.story,Some(news::Story::Lineup{kickoff,..}) if ctx.games.iter().any(|g|g.date==*kickoff));
+        let skip = played
+            || freq == 0
+            || freq == 1 && !important
+            || e.story.as_ref().is_some_and(|s| !cfg.enabled(s.author()));
+        if skip {
+            tx.execute(
+                "INSERT OR IGNORE INTO social_skip VALUES(?,?)",
+                params![scope, tag],
+            )?;
+            continue;
         }
-        news::match_column(&mut thread);
+        if tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM social_skip WHERE scope=? AND event=?)",
+            params![scope, tag],
+            |r| r.get::<_, bool>(0),
+        )? {
+            continue;
+        }
+        let gap_event = returning
+            && e.date >= since
+            && e.story.is_none()
+            && end.as_ref().is_some_and(|d| e.date <= *d);
+        let summary = digest.as_ref().filter(|(key, _)| *key == e.key);
+        let compact = gap_event
+            && (cfg.catchup == 1 && !important
+                || cfg.catchup == 2 && summary.is_none() && !outcomes.contains_key(&e.key));
+        let mut headline = summary.map(|(_, s)| s.clone()).unwrap_or_default();
+        if headline.is_empty()
+            && let Some(f) = ctx
+                .games
+                .iter()
+                .find(|f| e.game.is_some() && e.date == f.date && Event::fixture(f).key == e.key)
+            && let Some(p) = f.lineup.iter().find(|a| {
+                a.played
+                    && a.goals > 0
+                    && a.uid > 0
+                    && !ctx
+                        .games
+                        .iter()
+                        .filter(|g| g.date < f.date)
+                        .any(|g| g.lineup.iter().any(|q| q.uid == a.uid && q.goals > 0))
+            })
+        {
+            headline = format!("{} · 보관된 경기에서 처음 확인한 득점", p.name);
+        }
+        let opened = polls::Ballot::open(&e, ctx.version, &cfg, &tx, scope)?;
+        let ballot = opened.as_ref().or_else(|| outcomes.get(&e.key));
+        let mut thread = local(e);
+        desk.compose(&mut thread, &threads, ballot, compact, headline)?;
+        if let Some(ed) = thread.edition.as_mut() {
+            ed.digest = summary.is_some()
+        }
+        activity::context(&tx, scope, &mut thread)?;
+        let auto = queue
+            && !new_branch
+            && thread.event.date >= since
+            && !compact
+            && (!gap_event || cfg.catchup_ai)
+            && thread.edition.as_ref().is_some_and(|d| !d.cast.is_empty());
         let inserted = tx.execute(
             "INSERT OR IGNORE INTO threads(scope,event,date,body) VALUES (?,?,?,?)",
             params![
@@ -645,6 +790,10 @@ fn archive(
         if inserted == 0 {
             continue;
         }
+        if let Some(p) = opened {
+            polls::store(&tx, scope, &p)?;
+        }
+        edition::index(&tx, scope, &thread, ctx.version)?;
         if auto {
             tx.execute(
                 "INSERT INTO social_jobs(scope,event,state) VALUES (?,?,'pending')",
@@ -676,12 +825,19 @@ fn handle(dir: &Path, job: Request) -> Result<Value> {
     let save = Sources::open(dir)
         .snapshot
         .context("저장된 경기와 훈련 자료가 필요합니다.")?;
-    let Request::Feed { revision, .. } = job;
+    let revision = match &job {
+        Request::Feed { revision, .. } | Request::Preferences { revision, .. } => *revision,
+    };
     ensure!(
         revision == save.imported_unix_ms,
         "저장본이 바뀌었습니다. SNS를 새로 고쳐 주세요."
     );
-    feed(dir, &save, None)
+    match job {
+        Request::Feed { .. } => feed(dir, &save, None),
+        Request::Preferences {
+            branch, settings, ..
+        } => settings::write(dir, &save, branch, &settings),
+    }
 }
 
 pub fn command(dir: &Path, args: &[String]) -> Result<()> {
@@ -740,15 +896,16 @@ fn timeline(dir: &Path, save: &Snapshot, queue: bool) -> Result<Timeline> {
         .filter(|&n| n != 0)
         .context("구단을 확인할 수 없습니다.")?;
     let today = iso(save.year, save.day_code).context("게임 날짜를 확인할 수 없습니다.")?;
-    let scope = crate::terraces::archive_scope(dir, save)?
-        .unwrap_or_else(|| series::scope(club, &save.source));
+    let (scope, version) = crate::terraces::archive_version(dir, save)?
+        .unwrap_or_else(|| (series::scope(club, &save.source), 0));
+    let ctx = edition::Context::new(save, club, &today, version);
     let mut db =
         Connection::open(dir.join("social.sqlite3")).context("SNS 기록을 열 수 없습니다.")?;
     let start = season_start(save, &today);
     let mut list = events(save, club, &today, &start);
     moves::append(dir, save, club, &today, &start, &mut list)?;
     news::append(save, club, &today, &start, &mut list);
-    let threads = archive(&mut db, &scope, &today, list, queue)
+    let threads = publish_events(&mut db, &scope, &today, list, queue, &ctx)
         .context("SNS 기록을 읽거나 저장하지 못했습니다.")?;
     Ok(Timeline {
         db,
@@ -764,6 +921,22 @@ impl Timeline {
         let tx = self.db.transaction()?;
         budget::settle(&tx, reservation, extra.usage)?;
         t.extra = Some(extra);
+        edition::index(
+            &tx,
+            &self.scope,
+            t,
+            t.edition.as_ref().map_or(0, |ed| ed.version),
+        )?;
+        if t.edition
+            .as_ref()
+            .is_some_and(|ed| ed.second && ed.cast.len() > 1)
+            && t.extra.as_ref().is_some_and(|b| !b.posts.is_empty())
+        {
+            tx.execute(
+                "INSERT OR IGNORE INTO social_replies(scope,event,state) VALUES(?,?,'pending')",
+                params![self.scope, t.event.key],
+            )?;
+        }
         let changed = tx.execute(
             "UPDATE threads SET body=? WHERE scope=? AND event=?",
             params![serde_json::to_string(t)?, self.scope, t.event.key],
@@ -780,7 +953,8 @@ impl Timeline {
     fn jobs(&self) -> Result<Value> {
         let mut stmt = self
             .db
-            .prepare("SELECT event,error FROM social_jobs WHERE scope=? AND event>=?")?;
+            .prepare("SELECT event,error FROM social_jobs WHERE scope=?1 AND event>=?2
+                UNION ALL SELECT event,error FROM social_replies WHERE scope=?1 AND event>=?2 AND error IS NOT NULL")?;
         let mut jobs = json!({});
         for row in stmt.query_map(params![self.scope, self.start], |r| {
             Ok((r.get::<_, String>(0)?, r.get::<_, Option<String>>(1)?))
@@ -791,16 +965,37 @@ impl Timeline {
         Ok(jobs)
     }
 
+    #[cfg(test)]
     fn generate_pending(
         &mut self,
         generate: impl Fn(&Thread, &[Thread]) -> Result<Batch>,
         mut updated: impl FnMut() -> bool,
+    ) -> Result<()> {
+        self.run_pending(generate, &mut updated, None)
+    }
+
+    fn run_pending(
+        &mut self,
+        generate: impl Fn(&Thread, &[Thread]) -> Result<Batch>,
+        mut updated: impl FnMut() -> bool,
+        native: Option<(&Path, u64)>,
     ) -> Result<()> {
         let jobs = self.jobs()?;
         for i in 0..self.threads.len() {
             let t = &self.threads[i];
             let event = &t.event.key;
             if t.extra.is_some() || !jobs.get(event).is_some_and(Value::is_null) {
+                continue;
+            }
+            if let Some((dir, revision)) = native
+                && !replies::current(dir, revision)
+            {
+                break;
+            }
+            if let Some(news::Story::Lineup{kickoff,..})=&t.event.story && self.db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM social_polls WHERE scope=?1 AND event=?2 AND settled<>0)
+                 OR EXISTS(SELECT 1 FROM threads WHERE scope=?1 AND date>=?3 AND event LIKE '%-m-%')",params![self.scope,event,kickoff],|r|r.get::<_,bool>(0))?{
+                self.db.execute("DELETE FROM social_jobs WHERE scope=? AND event=? AND state='pending'",params![self.scope,event])?;
                 continue;
             }
             // Claim and reserve atomically. Never hold a SQLite lock over the network.
@@ -824,6 +1019,19 @@ impl Timeline {
             };
             tx.commit()?;
             match generate(t, &self.threads[..i]) {
+                Ok(extra)
+                    if matches!(t.event.story, Some(news::Story::Lineup { .. }))
+                        && native.is_some_and(|(dir, rev)| !replies::current(dir, rev)) =>
+                {
+                    let tx = self.db.transaction()?;
+                    budget::settle(&tx, reservation, extra.usage)?;
+                    tx.execute(
+                        "INSERT OR IGNORE INTO social_late VALUES(?,?,?)",
+                        params![self.scope, event, serde_json::to_string(&extra)?],
+                    )?;
+                    tx.execute("UPDATE social_jobs SET state='late',error='저장본 변경 후 도착한 예측은 보관만 했습니다.' WHERE scope=? AND event=?",params![self.scope,event])?;
+                    tx.commit()?;
+                }
                 Ok(extra) => self
                     .publish(i, extra, reservation)
                     .context("AI 반응 저장에 실패했습니다. 요청 비용이 발생했을 수 있습니다.")?,
@@ -862,6 +1070,7 @@ pub fn watch(dir: &Path, results: mpsc::Sender<Value>) -> mpsc::SyncSender<()> {
                         "UPDATE social_jobs SET state='failed',error=? WHERE state='running'",
                         ["이전 요청이 중단되어 중복 결제를 막기 위해 재요청하지 않았습니다."],
                     )? > 0;
+                    feed.db.execute("UPDATE social_replies SET state='failed',error='중단된 인용 요청' WHERE state='running'",[])?;
                     first = false;
                 }
                 let notify = || results.send(json!({"social":{"updated":revision}})).is_ok();
@@ -872,13 +1081,17 @@ pub fn watch(dir: &Path, results: mpsc::Sender<Value>) -> mpsc::SyncSender<()> {
                     changed = false;
                 }
                 if let Some(key) = key {
-                    feed.generate_pending(
+                    feed.run_pending(
                         |t, prior| ai::generate(&key, t, prior),
                         || {
                             changed = true;
                             notify()
-                        },
+                        },Some((&dir,revision)),
                     )?;
+                    feed.follow_up(|t,prior,q|ai::request(&key,t,prior,Some(q)),||replies::current(&dir,revision),||{
+                        changed=true;
+                        notify()
+                    })?;
                 }
                 Ok(())
             });
@@ -925,9 +1138,16 @@ fn feed(dir: &Path, save: &Snapshot, generate: Option<String>) -> Result<Value> 
     }
     let jobs = feed.jobs()?;
     let budget = budget::summary(&feed.db, &feed.start)?;
-    feed.threads.retain(|t| t.event.date >= feed.start);
+    let cfg = settings::load(&feed.db, &feed.scope)?;
+    let version = crate::terraces::archive_version(dir, save)?.map(|x| x.1);
+    let today = iso(save.year, save.day_code).context("날짜 오류")?;
+    let analytics = polls::report(&feed.db, &feed.scope, &today)?;
+    let profiles = cfg.profiles(settings::chelsea(save));
+    let activity = activity::report(&feed.db, &feed.scope, &today, &feed.threads, &cfg)?;
+    feed.threads
+        .retain(|t| t.event.date >= feed.start && !t.edition.as_ref().is_some_and(|d| d.muted));
     feed.threads.reverse();
     Ok(
-        json!({"threads":feed.threads,"jobs":jobs,"fans":accounts::profiles(),"budget":budget,"ready":key.is_some(),"model":ai::MODEL,"start":feed.start}),
+        json!({"threads":feed.threads,"jobs":jobs,"fans":profiles,"settings":cfg,"version":version,"analytics":analytics,"activity":activity,"budget":budget,"ready":key.is_some(),"model":ai::MODEL,"start":feed.start}),
     )
 }
