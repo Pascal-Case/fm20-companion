@@ -34,8 +34,24 @@ fn document() -> String {
         .replace("/*YOUTH*/", include_str!("../web/youth.js"))
         .replace("/*TRAINING_STYLE*/", include_str!("../web/training.css"))
         .replace("/*TRAINING*/", include_str!("../web/training.js"))
-        .replace("/*SOCIAL_STYLE*/", include_str!("../web/social.css"))
-        .replace("/*SOCIAL*/", include_str!("../web/social.js"))
+        .replace(
+            "/*SOCIAL_STYLE*/",
+            concat!(
+                include_str!("../web/social.css"),
+                "\n",
+                include_str!("../web/community.css")
+            ),
+        )
+        .replace(
+            "/*SOCIAL*/",
+            concat!(
+                include_str!("../web/social-settings.js"),
+                "\n",
+                include_str!("../web/community.js"),
+                "\n",
+                include_str!("../web/social.js")
+            ),
+        )
         .replace("/*WORLD_STYLE*/", include_str!("../web/world.css"))
         .replace(
             "/*WORLD_TRAINING*/",
@@ -520,6 +536,92 @@ pub fn show(rx: &Receiver<Update>, dir: &Path, roster: mpsc::SyncSender<u64>) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Load the exact embedded page without wiring a collector, API or user profile.
+    #[test]
+    #[ignore = "interactive Windows WebView2 runtime required"]
+    fn social_settings_webview2() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!(
+            "fm-social-webview-{}-{}",
+            std::process::id(),
+            crate::now()
+        ));
+        std::fs::create_dir(&dir)?;
+        unsafe {
+            CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+            let _com = Apartment;
+            let hwnd = CreateWindowExW(
+                Default::default(),
+                w!("STATIC"),
+                w!("SNS QA"),
+                WS_OVERLAPPEDWINDOW,
+                0,
+                0,
+                1300,
+                860,
+                None,
+                None,
+                None,
+                None,
+            )?;
+            let _window = Window(hwnd);
+            let controller = create_controller(hwnd, &dir)?;
+            let web = controller.CoreWebView2()?;
+            let script = r#"<script>
+            try {
+              page='social'
+              save={imported_unix_ms:7,club_id:1,source:'test.fm'}
+              render()
+              const community={fixture:5,official:true,topics:[{uid:1,name:'푸스코',title:'전반에 벌써 교체?',before:'아스날전 38분',fact:'13′·22′ 득점 → 28′ 교체'}],
+                opinions:[{index:0,stance:1,turnout:11,up:8}],primary:0,popular:true,meme:'compare',
+                visitors:[{name:'노팅엄 목도리',handle:'stand_forest',text:'우리 수비가 고생했네.'}]}
+              Social.receive({id:1,version:2,threads:[{
+                event:{key:'2117-10-16-m-5-8-4-1',date:'2117-10-16',club:'첼시',game:{opponent:'노팅엄 포레스트',competition:'리그',scored:4,conceded:1},players:[]},
+                local:{caption:'원정 승리',posts:[{author:'deckchair',text:'해트트릭 하려면 몇 분 안에 해야 돼?'}]},edition:{community}
+              }],fans:[{role:'legend',name:'테리',handle:'blue_terry',voice:'수비'},{role:'fan',name:'접이식 의자',handle:'deckchair',voice:'선발'}],settings:{active:160,people:12,depth:3,rivals:15,recall:30,arguments:45,accounts:{}}})
+              const stream=document.querySelector('.so-stream')
+              if(stream.scrollWidth>stream.clientWidth+1||!stream.querySelector('#cm-meme')||!stream.textContent.includes('인기글'))throw Error('match card')
+              document.querySelector('[data-cm-seat=away]').focus()
+              document.querySelector('[data-cm-seat=away]').click()
+              if(!document.querySelector('.cm-guest')||document.activeElement.dataset.cmSeat!=='away')throw Error('away stand')
+              document.querySelector('[data-cm-seat=home]').click()
+              document.querySelector('[data-so-settings]').click()
+              const nav=document.querySelector('[data-sp-tab=tone]')
+              nav.click()
+              const d=document.querySelector('dialog[open]')
+              const rect=d.getBoundingClientRect()
+              document.title=rect.left>=0 && rect.right<=innerWidth+1 && rect.bottom<=innerHeight+1 &&
+                d.querySelector('[data-pref=legend_heat]') && document.activeElement?.dataset.spTab==='tone' ? 'SNS verified' : 'layout or focus error'
+            } catch(e){document.title=String(e)}
+            </script></body>"#;
+            let html = document().replace("</body>", script);
+            for width in [1280, 390] {
+                let (tx, ready) = mpsc::channel();
+                let handler = NavigationCompletedEventHandler::create(Box::new(move |_, _| {
+                    let _ = tx.send(());
+                    Ok(())
+                }));
+                let mut token = 0;
+                web.add_NavigationCompleted(&handler, &mut token)?;
+                controller.SetBounds(RECT {
+                    left: 0,
+                    top: 0,
+                    right: width,
+                    bottom: 800,
+                })?;
+                controller.SetIsVisible(true)?;
+                web.NavigateToString(&HSTRING::from(&html))?;
+                webview2_com::wait_with_pump(ready)?;
+                web.remove_NavigationCompleted(token)?;
+                let mut p = windows::core::PWSTR::null();
+                web.DocumentTitle(&mut p)?;
+                assert_eq!(webview2_com::take_pwstr(p), "SNS verified", "width {width}");
+            }
+            controller.Close()?;
+        }
+        let _ = std::fs::remove_dir_all(dir);
+        Ok(())
+    }
 
     #[test]
     fn accepts_only_typed_local_requests() {

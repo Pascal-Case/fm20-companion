@@ -25,6 +25,10 @@ CREATE TABLE IF NOT EXISTS career_games(
 // A feed never promotes a preview or joins a family on its own. It consumes
 // the same committed branch as the collector, even if a later save is pending.
 pub(crate) fn archive_scope(dir: &Path, s: &Snapshot) -> Result<Option<String>> {
+    Ok(archive_version(dir, s)?.map(|v| v.0))
+}
+
+pub(crate) fn archive_version(dir: &Path, s: &Snapshot) -> Result<Option<(String, i64)>> {
     let path = dir.join("terraces.sqlite3");
     if !path.is_file() {
         return Ok(None);
@@ -39,7 +43,7 @@ pub(crate) fn archive_scope(dir: &Path, s: &Snapshot) -> Result<Option<String>> 
     let name = family(club, &s.source);
     let scope = db
         .query_row(
-            "SELECT b.scope FROM career_saves v JOIN career_branches b ON b.id=v.branch
+            "SELECT b.scope,v.id FROM career_saves v JOIN career_branches b ON b.id=v.branch
          WHERE b.family=? AND v.source=? AND v.stamp=? AND v.size=? AND v.day=?
          ORDER BY v.id DESC LIMIT 1",
             params![
@@ -49,7 +53,7 @@ pub(crate) fn archive_scope(dir: &Path, s: &Snapshot) -> Result<Option<String>> 
                 i64::try_from(s.source_size)?,
                 iso(s.year, s.day_code)
             ],
-            |r| r.get::<_, String>(0),
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)),
         )
         .optional()?;
     if scope.is_none() {
@@ -229,7 +233,7 @@ pub(crate) fn record(
         let old = matches(&prev);
         append(
             &tx,
-            folder,
+            (dir, folder),
             squad,
             &prev,
             &old,
@@ -240,7 +244,7 @@ pub(crate) fn record(
     }
     let board = append(
         &tx,
-        folder,
+        (dir, folder),
         squad,
         s,
         games,
@@ -253,7 +257,7 @@ pub(crate) fn record(
 
 fn append(
     tx: &Transaction<'_>,
-    folder: &Path,
+    (dir, folder): (&Path, &Path),
     squad: &Squad,
     s: &Snapshot,
     games: &[Match<'_>],
@@ -339,7 +343,19 @@ fn append(
             prev.date = current.date;
             prev.ids = current.ids;
             prev.records = current.records;
-            prev.update(&all, &fresh, folder, s.file_modified_unix_ms >= started);
+            let scope: String = tx.query_row(
+                "SELECT scope FROM career_branches WHERE id=?",
+                [branch],
+                |r| r.get(0),
+            )?;
+            let supporters = crate::social::supporters(dir, &scope);
+            prev.update(
+                &all,
+                &fresh,
+                folder,
+                s.file_modified_unix_ms >= started,
+                &supporters,
+            );
             if season(&prev.date) == old + 1 {
                 prev.award(old, &all)
             }

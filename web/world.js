@@ -93,7 +93,7 @@ const World=(()=>{
   const drill=WorldDrills.schedule(slots,isMatch)
   const opposite=fixture&&fixtures.find(g=>g.us===1-fixture.us&&g.lineup?.some(p=>p.played))
   const scope=JSON.stringify([s?.club_id,club,s?.terraces?.archive?.branch??s?.source,today])
-  return {today,isMatch,club,seed,fixture,game,activity,people,drill,rehab,keepers,outfield,opposite,scope,packing:slots.includes(12)}
+  return {today,isMatch,club,seed,fixture,game,activity,people,drill,rehab,keepers,outfield,opposite,scope,roster:s?.terraces?.social_roster,packing:slots.includes(12)}
  }
  function cast(model,night){
   const {seed,fixture,keepers,outfield,rehab}=model
@@ -167,8 +167,9 @@ const World=(()=>{
     away?'이어폰 챙겼지? 오늘 버스에서 들을 노래 골라 왔어.':'버스에 이어폰 두고 내린 거 아니겠지?',
     '감독님, 제 가방에 팬이 만들어 준 배지 보셨어요?'
    ],seed+hash(p.uid??p.name)),!i))
-   const fans=art.fans.filter(f=>f.role==='fan')
-   const press=art.fans.filter(f=>f.role==='press')
+   const roster=model.roster??art.fans
+   const fans=roster.filter(f=>f.role==='fan')
+   const press=roster.filter(f=>f.role==='press')
    const supporter=(i,kind,text)=>{
     if(fans.length<=i)return
     const f=fans[(seed+i)%fans.length]

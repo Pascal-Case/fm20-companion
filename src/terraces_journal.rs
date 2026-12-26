@@ -2,8 +2,8 @@
 use super::*;
 #[path = "terraces_archive.rs"]
 mod archive;
-pub(crate) use archive::archive_scope;
 pub(super) use archive::record;
+pub(crate) use archive::{archive_scope, archive_version};
 
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
 struct Identity {
@@ -162,7 +162,14 @@ impl Journal {
         }
     }
 
-    fn update(&mut self, games: &[Match<'_>], fresh: &[&Match<'_>], folder: &Path, live: bool) {
+    fn update(
+        &mut self,
+        games: &[Match<'_>],
+        fresh: &[&Match<'_>],
+        folder: &Path,
+        live: bool,
+        supporters: &BTreeMap<String, String>,
+    ) {
         let board = analyse(games);
         let allow_new = live && fresh.len() == 1;
         // If the starting evidence disappears, retire the commitment silently.
@@ -210,7 +217,7 @@ impl Journal {
                             line(
                                 f,
                                 "chalkboard",
-                                "칠판 앞 감독",
+                                &original.name,
                                 "제가 틀렸습니다. 그때 쓴 글 남겨 둘게요. 오늘 교체는 제가 박수 칩니다.",
                             ),
                             line(
@@ -221,6 +228,13 @@ impl Journal {
                             ),
                         )
                     };
+                    let mut lines = vec![original.clone(), answer];
+                    if let Some(name) = supporters.get(&aside.handle) {
+                        lines.push(Line {
+                            name: name.clone(),
+                            ..aside
+                        });
+                    }
                     self.cards.insert(
                         f.id,
                         Card {
@@ -228,13 +242,18 @@ impl Journal {
                             title,
                             text: format!("{}의 교체 멀티골 재현 · {}", p.name, times.join("·")),
                             evidence: vec![origin, f.id],
-                            lines: vec![original.clone(), answer, aside],
+                            lines,
                         },
                     );
                     self.pending = None;
                 }
             }
             if allow_new
+                && supporters.contains_key(if !self.chair_used {
+                    "deckchair"
+                } else {
+                    "chalkboard"
+                })
                 && self.pending.is_none()
                 && !self.apology_used
                 && !self.cards.contains_key(&f.id)
@@ -246,7 +265,7 @@ impl Journal {
                     line(
                         f,
                         "deckchair",
-                        "소파 감독님",
+                        &supporters["deckchair"],
                         format!(
                             "1년 안에 {} 선수가 공식전에서 교체로 또 두 골 이상 넣으면 저 ‘접이식 의자’로 개명합니다.",
                             p.name
@@ -257,7 +276,7 @@ impl Journal {
                     line(
                         f,
                         "chalkboard",
-                        "칠판 앞 감독",
+                        &supporters["chalkboard"],
                         format!(
                             "{} 선수, 1년 안에 또 공식전 교체 멀티골 넣으면 여기 와서 제가 공개 사과합니다.",
                             p.name
@@ -276,7 +295,14 @@ impl Journal {
                     },
                 );
             }
-            self.youth(games, m, folder, allow_new, &board);
+            self.youth(
+                games,
+                m,
+                folder,
+                allow_new,
+                &board,
+                supporters.get("under21").map(String::as_str),
+            );
         }
         if let Some((origin, _)) = self.pending
             && stamp(&self.date) - stamp(&self.cards[&origin].lines[0].date) > 365
@@ -292,6 +318,7 @@ impl Journal {
         folder: &Path,
         live: bool,
         board: &Board,
+        name: Option<&str>,
     ) {
         let f = m.f;
         for p in f.lineup.iter().filter(|p| p.played) {
@@ -307,6 +334,7 @@ impl Journal {
                 .filter(|g| g.f.lineup.iter().any(|q| q.played && q.uid == p.uid))
                 .collect();
             if live
+                && let Some(name) = name
                 && prior.is_empty()
                 && !self.debuts.contains_key(&p.uid)
                 && !self.cards.contains_key(&f.id)
@@ -315,7 +343,7 @@ impl Journal {
                 let mut note = line(
                     f,
                     "under21",
-                    "유스 보러 왔어요",
+                    name,
                     format!(
                         "{} 1군 공식전에 나왔다! 오늘부터 내 유니폼 마킹은 이 이름이다.",
                         p.name
@@ -358,11 +386,11 @@ impl Journal {
                         text: format!("{} · 기록에 남은 1군 공식전 50경기", p.name),
                         evidence,
                         lines: vec![
-                            original,
+                            original.clone(),
                             line(
                                 f,
                                 "under21",
-                                "유스 보러 왔어요",
+                                &original.name,
                                 "저 이때부터 마킹했어요. 이젠 유니폼이 안 맞아요.",
                             ),
                         ],
