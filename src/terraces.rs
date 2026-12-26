@@ -14,6 +14,8 @@ mod tests;
 
 #[derive(Default, Serialize)]
 pub struct Board {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) social_roster: Option<Vec<serde_json::Value>>,
     stories: BTreeMap<u32, Card>,
     echoes: BTreeMap<u32, Card>,
     awards: BTreeMap<u16, Card>,
@@ -35,7 +37,7 @@ struct ArchiveInfo {
     recent: Vec<(String, String)>,
 }
 
-pub(crate) use journal::archive_scope;
+pub(crate) use journal::{archive_scope, archive_version};
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Card {
@@ -95,7 +97,7 @@ fn scoreboard(f: &Fixture) -> bool {
         })
 }
 
-fn scorers(f: &Fixture) -> Option<Scorers> {
+pub(crate) fn scorers(f: &Fixture) -> Option<Scorers> {
     let mut ids = HashSet::new();
     if !scoreboard(f)
         || f.lineup.iter().filter(|p| p.started).count() != 11

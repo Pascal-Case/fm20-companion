@@ -308,6 +308,7 @@ pub(super) fn append(save: &Snapshot, club: u32, today: &str, start: &str, list:
 
 fn post(author: &str, text: String, reply: bool, parent: Option<usize>) -> Post {
     Post {
+        quote: None,
         author: author.into(),
         reply,
         parent,
@@ -403,6 +404,8 @@ pub(super) fn local(event: Event) -> Thread {
         post(fan, answer, false, Some(1)),
     ];
     Thread {
+        edition: None,
+        follow: None,
         event,
         local: Batch {
             caption,

@@ -92,9 +92,10 @@ impl Table {
         started: u64,
         transfer_update: bool,
     ) -> Self {
-        let terraces = save
+        let mut terraces = save
             .map(|s| terraces::observe(dir, folder, squad, s, started))
             .unwrap_or_default();
+        terraces.social_roster = save.and_then(|s| social::world_roster(dir, s));
         if transfer_update && let Some(s) = save {
             social::record_changes(dir, s);
         }
