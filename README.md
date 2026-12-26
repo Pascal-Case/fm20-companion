@@ -1,4 +1,4 @@
-# FM20 Companion 0.4.10-beta.14
+# FM20 Companion 0.4.10-beta.15
 
 [![Windows CI](https://github.com/Pascal-Case/fm20-companion/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Pascal-Case/fm20-companion/actions/workflows/ci.yml)
 [![베타 포함 최신 릴리스](https://img.shields.io/github/v/release/Pascal-Case/fm20-companion?include_prereleases&label=release)](https://github.com/Pascal-Case/fm20-companion/releases)
