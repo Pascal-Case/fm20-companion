@@ -43,6 +43,8 @@
 .rm-pitch button[hidden]{display:none}
 .rm-pitch button:focus-visible{outline-offset:1px;border-radius:4px}
 .rm-pitch button b{display:grid;place-items:center;min-width:32px;height:29px;padding:0 4px;border-radius:50%;background:var(--ink);color:var(--base);font-size:12px;font-weight:750}
+.rm-pitch button i{display:flex;align-items:center;max-width:100%;font-style:normal}
+.rm-pitch button fm-face:not(:empty){width:26px;min-width:0;height:28px;margin-right:2px;flex-shrink:1;filter:drop-shadow(0 1px 2px #001a23)}
 .rm-pitch button span{overflow:hidden;max-width:calc(100% - 3px);white-space:nowrap;text-overflow:ellipsis;border-radius:4px;padding:1px 5px;background:var(--base);color:var(--ink);font-weight:650;font-size:13px}
 .rm-pitch button[aria-pressed=true]{z-index:1}
 .rm-pitch button[aria-pressed=true] b,.rm-pitch button:hover b{outline:2px solid var(--ink);outline-offset:2px}

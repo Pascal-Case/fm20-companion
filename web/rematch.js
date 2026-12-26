@@ -67,7 +67,7 @@ const Rematch=(()=>{
   const atStart=a=>a?.started?a.starting_role||'위치 미확인':position(a)
   const value=key=>a=>a?.played?num(a[key]):'—'
   const rows=[['출전',position],['골',value('goals')],['도움',value('assists')],['슈팅',value('shots')],['유효 슈팅',value('on_target')]]
-  return `<div class="rm-heading"><h3>${esc(personName(p))}</h3>
+  return `<div class="rm-heading"><h3>${face(p.after||p.before)}${esc(personName(p))}</h3>
    <b>${esc(atStart(p.before))} → ${esc(atStart(p.after))}</b></div>
    <table aria-label="선수 기록 비교"><thead><tr><th scope="col">선수 기록</th><th scope="col">직전</th><th scope="col">이번</th></tr></thead>
    <tbody>${rows.map(([label,read])=>`<tr><th scope="row">${label}</th><td>${esc(read(p.before))}</td><td>${esc(read(p.after))}</td></tr>`).join('')}</tbody></table>`
@@ -84,7 +84,7 @@ const Rematch=(()=>{
      <path d="M8 185H352 M94 8V65H266V8 M140 8V32H220V8 M94 362V305H266V362 M140 362V338H220V362"/>
      <circle cx="180" cy="185" r="43"/><circle cx="180" cy="185" r="2" fill="currentColor"/>
     </svg>
-    ${markers.map(p=>`<button data-xi="${p.uid}" class="${xi.moved.includes(p)?'rm-moved':xi.shared.includes(p)?'':'rm-only'}"><b></b><span></span></button>`).join('')}
+    ${markers.map(p=>`<button data-xi="${p.uid}" class="${xi.moved.includes(p)?'rm-moved':xi.shared.includes(p)?'':'rm-only'}"><i></i><span></span></button>`).join('')}
    </div>
    <div class="rm-key"><span>공통 선발</span><span class="rm-moved">위치 변경</span><span class="rm-only">이 경기만 선발</span></div>`:''}`
   const comparison=xi.shared?changes(xi):'<div class="muted">두 경기의 선발 11명을 모두 확인할 수 없어 변경 수를 표시하지 않습니다.</div>'
@@ -104,7 +104,7 @@ const Rematch=(()=>{
    const summary=xi.hasPitch?`<summary>선수 명단 · ${rows.length}명</summary>`:''
    list.innerHTML=summary+(rows.map(p=>{
     const a=p[side]
-    return `<button data-xi="${p.uid}"><span>${esc(a.name)}</span><small>${position(a)}</small></button>`
+    return `<button data-xi="${p.uid}"><span>${face(a)}${esc(a.name)}</span><small>${position(a)}</small></button>`
    }).join('')||'<p class="muted">확인된 선수 기록이 없습니다.</p>')
    for(const button of list.querySelectorAll('button'))
     button.setAttribute('aria-pressed',String(Number(button.dataset.xi)===selected))
@@ -116,7 +116,7 @@ const Rematch=(()=>{
     const status=xi.moved.includes(p)?'위치 변경':xi.shared.includes(p)?'공통 선발':'이 경기만 선발'
     pin.setAttribute('aria-label',name+' '+slot.role+' · '+status)
     pin.title=name
-    pin.firstElementChild.textContent=slot.role
+    pin.firstElementChild.innerHTML=face(p[side])+'<b>'+esc(slot.role)+'</b>'
     pin.lastElementChild.textContent=name
     pin.style.left=slot.x+'%'
     pin.style.top=slot.y+'%'
@@ -153,6 +153,7 @@ const Rematch=(()=>{
     <small>저장본 전체 · 모든 대회 · 홈·원정</small>
    </div>
    ${pair.incomplete?'<div class="muted">구단이나 경기일을 확인할 수 없는 기록은 제외했습니다.</div>':''}
+   ${Stands.rematch(pair)}
    <div class="rm-meetings" role="group" aria-label="선발을 볼 경기">${meeting(pair.previous,0)}${meeting(pair.current,1)}</div>
    <div class="rm-body"><section class="rm-team"></section><section class="rm-info">${stats(pair.stats)}</section></div>`
   bindLineup(root,pair)
@@ -194,7 +195,7 @@ const Rematch=(()=>{
     updateSelection()
    }
   }
-  if(restoreFocus)focusControl($('openRematch')||$('league'))
+  if(restoreFocus)focusControl($('openRematch')||$('league')||$('checkSource'))
   return true
  }
  return {entry,open,close,defer}

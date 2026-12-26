@@ -50,7 +50,7 @@ const Matchday=(()=>{
   body.replaceChildren()
   const target=opener && document.querySelector(opener)
   fixture=route=profile=opener=null
-  focusControl(target||document.getElementById('profileName')||document.getElementById('latest'))
+  focusControl(target||document.getElementById('profileName')||document.getElementById('latest')||document.getElementById('checkSource'))
  }
  get('mdClose').onclick=close
  box.addEventListener('cancel',e=>{e.preventDefault();close()})
@@ -73,6 +73,7 @@ const Matchday=(()=>{
      <div><h3>${tally}</h3><p>${esc(club.name)}의 기록은 ${esc(copy.numbers)}.</p></div>
      <div class="md-print-stats">${rows}</div>
     </div>
+    ${i===f.us?Stands.paper(f):''}
     <div class="md-imprint"><span>경기일 ${fmtDate(f.date)}</span><span>저장 경기 기록으로 만든 가상 신문</span></div>
    </article>`
   }
@@ -156,7 +157,7 @@ const Matchday=(()=>{
    tilt.innerHTML=`<span class="md-flipper">
     <span class="md-plastic">
       <span class="md-collect-head"><b>${tag}</b>${club}</span>
-      ${jersey(roleLabel)}
+      ${face(a||profile,true)}${jersey(roleLabel)}
       <strong class="md-collect-name ${nameSize}">${esc(name)}</strong>
       <span class="md-collect-line" title="${line}">${line}</span>
       <span class="md-card-stats">${stats.map(([k,v])=>`<span>${k}<b>${v}</b></span>`).join('')}</span>

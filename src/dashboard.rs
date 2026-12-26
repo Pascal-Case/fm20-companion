@@ -2,6 +2,7 @@
 //! shell commands or WebView host objects are exposed.
 use crate::{Update, fonts, savegame::youth, sources::Sources, training_view};
 use anyhow::{Result, ensure};
+use base64::{Engine, engine::general_purpose::STANDARD};
 use std::{
     path::Path,
     sync::mpsc::{self, Receiver},
@@ -23,10 +24,27 @@ fn document() -> String {
     include_str!("../web/index.html")
         .replace("/*STYLE*/", include_str!("../web/style.css"))
         .replace("/*ANALYSIS*/", include_str!("../web/analysis.js"))
+        .replace("/*SEASON*/", include_str!("../web/season.js"))
+        .replace("/*RECORDS*/", include_str!("../web/records.js"))
+        .replace("/*RECORDS_VIEW*/", include_str!("../web/records-view.js"))
+        .replace("/*RECORDS_STYLE*/", include_str!("../web/records.css"))
+        .replace("/*SEASON_VIEW*/", include_str!("../web/season-view.js"))
+        .replace("/*SEASON_STYLE*/", include_str!("../web/season.css"))
         .replace("/*FONTS*/", include_str!("../web/fonts.js"))
         .replace("/*YOUTH*/", include_str!("../web/youth.js"))
         .replace("/*TRAINING_STYLE*/", include_str!("../web/training.css"))
         .replace("/*TRAINING*/", include_str!("../web/training.js"))
+        .replace("/*SOCIAL_STYLE*/", include_str!("../web/social.css"))
+        .replace("/*SOCIAL*/", include_str!("../web/social.js"))
+        .replace("/*WORLD_STYLE*/", include_str!("../web/world.css"))
+        .replace(
+            "/*WORLD_TRAINING*/",
+            include_str!("../web/world-training.js"),
+        )
+        .replace("/*WORLD_DRILLS*/", include_str!("../web/world-drills.js"))
+        .replace("/*WORLD_BRIDGE*/", include_str!("../web/world-bridge.js"))
+        .replace("/*WORLD_SCENE*/", include_str!("../web/world-scene.js"))
+        .replace("/*WORLD*/", include_str!("../web/world.js"))
         .replace("/*REPLAY*/", include_str!("../web/replay.js"))
         .replace("/*MATCHDAY_STYLE*/", include_str!("../web/matchday.css"))
         .replace("/*MATCHDAY*/", include_str!("../web/matchday.js"))
@@ -34,17 +52,34 @@ fn document() -> String {
         .replace("/*REMATCH*/", include_str!("../web/rematch.js"))
         .replace("/*APP*/", include_str!("../web/app.js"))
         .replace("/*VERSION*/", env!("CARGO_PKG_VERSION"))
+        .replace(
+            "/*STADIUM*/",
+            &STANDARD.encode(include_bytes!("../web/stadium.jpg")),
+        )
+}
+
+// Keep the images out of WebView2's size-limited NavigateToString document.
+// This payload contains only bundled art and the fictional local accounts.
+fn world_assets() -> serde_json::Value {
+    serde_json::json!({"world": {
+        "cobham": STANDARD.encode(include_bytes!("../web/world-cobham.webp")),
+        "bridge": STANDARD.encode(include_bytes!("../web/world-bridge.webp")),
+        "bus": STANDARD.encode(include_bytes!("../web/world-bus.webp")),
+        "fans": crate::social::world_profiles()
+    }})
 }
 
 // Export never copies raw OCR lines, internal candidates or personal file paths.
 pub fn export(dir: &Path) -> Result<()> {
     let s = Sources::open(dir);
-    ensure!(s.squad.is_some(), "내보낼 명단이 없습니다");
+    let squad = s
+        .current()
+        .ok_or_else(|| anyhow::anyhow!("내보낼 명단이 없습니다"))?;
     let logos = crate::documents()
         .map(|folder| crate::logos::load(&folder, s.snapshot.as_ref()))
         .unwrap_or_default();
     let mut data =
-        serde_json::json!({"static":true, "squad":s.squad, "save":s.snapshot,"logos":logos});
+        serde_json::json!({"static":true, "squad":squad, "save":s.snapshot,"logos":logos});
     if let Some(o) = data["squad"].as_object_mut() {
         o.remove("source");
     }
@@ -53,16 +88,36 @@ pub fn export(dir: &Path) -> Result<()> {
         o.remove("baseline");
         o.remove("tactical_settings");
         o.remove("management");
+        o.remove("departures");
         if let Some(matches) = o
             .get_mut("history")
             .and_then(|h| h["matches"].as_array_mut())
         {
             for game in matches.iter_mut().filter_map(|g| g.as_object_mut()) {
                 game.remove("recorded_preset");
+                if let Some(sides) = game.get_mut("formations").and_then(|v| v.as_array_mut()) {
+                    for side in sides.iter_mut().filter_map(|v| v.as_object_mut()) {
+                        side.remove("preset_candidates");
+                        side.remove("team_orders");
+                        side.remove("no_orders");
+                        side.remove("cut");
+                        side.remove("clock");
+                        side.remove("missing_period_records");
+                        if let Some(changes) =
+                            side.get_mut("changes").and_then(|v| v.as_array_mut())
+                        {
+                            for change in changes.iter_mut().filter_map(|v| v.as_object_mut()) {
+                                change.remove("tick");
+                            }
+                        }
+                    }
+                }
                 game.remove("shot_events");
+                game.remove("chance_events");
                 if let Some(goals) = game.get_mut("goals").and_then(|v| v.as_array_mut()) {
                     for goal in goals.iter_mut().filter_map(|g| g.as_object_mut()) {
                         goal.remove("path");
+                        goal.remove("event_tick");
                         goal.remove("scorer_uid");
                     }
                 }
@@ -79,8 +134,17 @@ pub fn export(dir: &Path) -> Result<()> {
             }
         }
         if let Some(rows) = o.get_mut("players").and_then(|v| v.as_array_mut()) {
-            rows.retain(|p| p["identity"]["baseline"].as_bool() != Some(false));
+            rows.retain(|p| {
+                if squad.save_uids.is_empty() {
+                    p["identity"]["baseline"].as_bool() != Some(false)
+                } else {
+                    p["uid"]
+                        .as_u64()
+                        .is_some_and(|id| squad.save_uids.iter().any(|&n| u64::from(n) == id))
+                }
+            });
             for p in rows.iter_mut().filter_map(|v| v.as_object_mut()) {
+                p.remove("birth_day");
                 p.remove("identity");
                 p.remove("profile");
                 p.remove("condition_candidate");
@@ -93,7 +157,10 @@ pub fn export(dir: &Path) -> Result<()> {
         .replace('<', "\\u003c")
         .replace('>', "\\u003e")
         .replace('&', "\\u0026");
-    let html = document().replace("/*REPORT*/", &format!("receive({raw})"));
+    let html = document().replace(
+        "/*REPORT*/",
+        &format!("receive({});receive({raw})", world_assets()),
+    );
     let tmp = dir.join(format!("export-{}.tmp", std::process::id()));
     std::fs::write(&tmp, html)?;
     std::fs::rename(tmp, dir.join("analysis.html"))?;
@@ -170,8 +237,16 @@ fn send(web: &ICoreWebView2, data: &impl serde::Serialize) -> Result<()> {
 #[derive(serde::Deserialize)]
 #[serde(untagged)]
 enum Request {
+    Portrait(crate::faces::Request),
     Youth(youth::Request),
     Training(training_view::Request),
+    Season(crate::analysis::Request),
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReplaceRoster {
+    replace_roster: u64,
 }
 
 // The embedded page can send a font choice or a typed request.
@@ -180,6 +255,8 @@ fn settings_bridge(
     web: &ICoreWebView2,
     dir: &Path,
     requests: mpsc::SyncSender<Option<Request>>,
+    social: mpsc::SyncSender<crate::social::Request>,
+    roster: mpsc::SyncSender<u64>,
 ) -> Result<i64> {
     let families = fonts::installed();
     let selected = fonts::load(dir, &families);
@@ -203,16 +280,46 @@ fn settings_bridge(
                 args.WebMessageAsJson(&mut payload)?;
             }
             let json = webview2_com::take_pwstr(payload);
-            if let Ok(request) = serde_json::from_str::<Request>(&json) {
-                let channel = match &request {
-                    Request::Youth(_) => "youth",
-                    Request::Training(_) => "training",
-                };
-                if requests.try_send(Some(request)).is_err() {
+            if json == r#""world-art""# {
+                let _ = send(&sender, &world_assets());
+                return Ok(());
+            }
+            if let Ok(job) = serde_json::from_str::<crate::social::Request>(&json) {
+                let id = job.id();
+                if social.try_send(job).is_err() {
                     let _ = send(
                         &sender,
-                        &serde_json::json!({(channel):{"error":"작업이 진행 중입니다. 잠시 후 다시 시도하세요."}}),
+                        &serde_json::json!({"social":{
+                            "id":id,"error":"이전 SNS 작업이 진행 중입니다. 잠시 후 다시 시도하세요."
+                        }}),
                     );
+                }
+                return Ok(());
+            }
+            if let Ok(request) = serde_json::from_str::<ReplaceRoster>(&json) {
+                if roster.try_send(request.replace_roster).is_err() {
+                    let _ = send(&sender, &serde_json::json!({"roster_busy":true}));
+                }
+                return Ok(());
+            }
+            if let Ok(request) = serde_json::from_str::<Request>(&json) {
+                let (channel, id) = match &request {
+                    Request::Portrait(r) => {
+                        if requests.try_send(Some(Request::Portrait(*r))).is_err() {
+                            let _ = send(&sender, &r.reply(None));
+                        }
+                        return Ok(());
+                    }
+                    Request::Youth(_) => ("youth", None),
+                    Request::Training(_) => ("training", None),
+                    Request::Season(r) => ("season", Some(r.id())),
+                };
+                if requests.try_send(Some(request)).is_err() {
+                    let mut reply = serde_json::json!({"error":"작업이 진행 중입니다. 잠시 후 다시 시도하세요."});
+                    if let Some(id) = id {
+                        reply["id"] = serde_json::json!(id);
+                    }
+                    let _ = send(&sender, &serde_json::json!({(channel):reply}));
                 }
                 return Ok(());
             }
@@ -233,7 +340,7 @@ fn settings_bridge(
     Ok(token)
 }
 
-pub fn show(rx: &Receiver<Update>, dir: &Path) -> Result<()> {
+pub fn show(rx: &Receiver<Update>, dir: &Path, roster: mpsc::SyncSender<u64>) -> Result<()> {
     unsafe {
         CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
         let _com = Apartment;
@@ -244,6 +351,7 @@ pub fn show(rx: &Receiver<Update>, dir: &Path) -> Result<()> {
             lpszClassName: class,
             hInstance: instance,
             lpfnWndProc: Some(window_proc),
+            hIcon: crate::ui::app_icon(instance),
             hCursor: LoadCursorW(None, IDC_ARROW)?,
             ..Default::default()
         };
@@ -251,11 +359,7 @@ pub fn show(rx: &Receiver<Update>, dir: &Path) -> Result<()> {
         let hwnd = CreateWindowExW(
             Default::default(),
             class,
-            &HSTRING::from(concat!(
-                "FM20 Companion ",
-                env!("CARGO_PKG_VERSION"),
-                " · 경기 분석과 선수단"
-            )),
+            w!("FM20 Companion · 경기 분석과 선수단"),
             WS_OVERLAPPEDWINDOW,
             CW_USEDEFAULT,
             CW_USEDEFAULT,
@@ -267,6 +371,7 @@ pub fn show(rx: &Receiver<Update>, dir: &Path) -> Result<()> {
             None,
         )?;
         let _window = Window(hwnd);
+        crate::ui::style_title_bar(hwnd);
         let controller = create_controller(hwnd, dir)?;
         let web = controller.CoreWebView2()?;
         let settings = web.Settings()?;
@@ -312,12 +417,38 @@ pub fn show(rx: &Receiver<Update>, dir: &Path) -> Result<()> {
         // WebView thread, serialized and isolated from the collector.
         let (requests, jobs) = mpsc::sync_channel(4);
         let (results, replies) = mpsc::channel();
-        let settings_token = settings_bridge(&web, dir, requests.clone())?;
+        // The feed stays available while the separate save watcher waits for OpenAI.
+        let auto_social = crate::social::watch(dir, results.clone());
+        let studio = crate::kits::watch(dir, results.clone());
+        let social = crate::social::worker(dir, results.clone());
+        let settings_token = settings_bridge(&web, dir, requests.clone(), social, roster)?;
         let data_dir = dir.to_path_buf();
+        let graphics_folder = crate::documents().ok();
         let file_worker = std::thread::spawn(move || {
             let mut session = youth::Session::default();
-            while let Ok(Some(request)) = jobs.recv() {
+            let mut faces = crate::faces::Pack::default();
+            let interval = std::time::Duration::from_secs(5);
+            let mut next = std::time::Instant::now();
+            loop {
+                if std::time::Instant::now() >= next {
+                    if let Some(update) = graphics_folder
+                        .as_deref()
+                        .and_then(|path| faces.refresh(path))
+                        && results.send(update).is_err()
+                    {
+                        break;
+                    }
+                    next = std::time::Instant::now() + interval;
+                }
+                let request = match jobs
+                    .recv_timeout(next.saturating_duration_since(std::time::Instant::now()))
+                {
+                    Ok(Some(request)) => request,
+                    Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                    _ => break,
+                };
                 let result = match request {
+                    Request::Portrait(r) => r.reply(Some(&faces)),
                     Request::Youth(request) => {
                         let reply = session
                             .handle(request)
@@ -326,6 +457,9 @@ pub fn show(rx: &Receiver<Update>, dir: &Path) -> Result<()> {
                     }
                     Request::Training(request) => {
                         serde_json::json!({"training":request.handle(&data_dir)})
+                    }
+                    Request::Season(request) => {
+                        serde_json::json!({"season":request.handle(&data_dir)})
                     }
                 };
                 if results.send(result).is_err() {
@@ -356,6 +490,11 @@ pub fn show(rx: &Receiver<Update>, dir: &Path) -> Result<()> {
                 while let Ok(update) = rx.try_recv() {
                     if let Some(table) = update.table {
                         send(&web, &table)?;
+                        if table.save.is_some() {
+                            // A single wakeup is enough. The watcher reads the newest cache.
+                            let _ = auto_social.try_send(());
+                            let _ = studio.try_send(());
+                        }
                     }
                     if let Some(trends) = update.trends {
                         send(&web, &serde_json::json!({"trends":trends}))?;
@@ -384,9 +523,16 @@ mod tests {
 
     #[test]
     fn accepts_only_typed_local_requests() {
+        assert!(serde_json::from_str::<ReplaceRoster>(r#"{"replace_roster":17}"#).is_ok());
+        assert!(serde_json::from_str::<ReplaceRoster>(r#"{"replace_roster":"x.html"}"#).is_err());
+        assert!(
+            serde_json::from_str::<ReplaceRoster>(r#"{"replace_roster":17,"path":"x"}"#).is_err()
+        );
         for request in [
             serde_json::json!({"youth":"preview"}),
             serde_json::json!({"training":"list"}),
+            serde_json::json!({"season":"list","id":1}),
+            serde_json::json!({"season":"preview","file":"테스트.fm","id":2}),
             serde_json::json!({"training":"preview","file":"테스트.fm","id":2}),
             serde_json::json!({"training":"store","scope":"1/테스트.fm",
                 "prefs":{"labels":{"203":"훈련"},"notes":[],"references":{},"exceptions":{}}}),
@@ -394,6 +540,10 @@ mod tests {
             assert!(serde_json::from_str::<Request>(&request.to_string()).is_ok());
         }
         assert!(serde_json::from_str::<Request>(r#"{"training":"list","path":"x"}"#).is_err());
+        assert!(
+            serde_json::from_str::<Request>(r#"{"season":"preview","file":"x","id":1,"path":"x"}"#)
+                .is_err()
+        );
     }
 
     #[test]
@@ -437,6 +587,20 @@ mod tests {
         }
         std::fs::remove_dir(dir)?;
         assert!(html.contains(include_str!("../web/analysis.js")));
+        assert!(html.contains(include_str!("../web/season.js")));
+        assert!(html.contains(include_str!("../web/season-view.js")));
+        assert!(html.contains(include_str!("../web/season.css")));
+        assert!(html.contains("data:image/jpeg;base64,/9j/"));
+        assert!(!html.contains("/*STADIUM*/"));
+        assert!(html.contains(include_str!("../web/world-scene.js")));
+        assert!(html.contains(include_str!("../web/world-training.js")));
+        assert!(html.contains(include_str!("../web/world-drills.js")));
+        assert!(html.contains(include_str!("../web/world-bridge.js")));
+        assert!(html.contains(include_str!("../web/world.js")));
+        assert!(html.contains(include_str!("../web/world.css")));
+        assert!(html.contains(r#""bridge":"UklGR"#));
+        assert!(html.contains(r#""cobham":"UklGR"#));
+        assert!(html.contains(r#""bus":"UklGR"#));
         assert!(html.contains(include_str!("../web/fonts.js")));
         assert!(html.contains(include_str!("../web/training.js")));
         assert!(html.contains(include_str!("../web/training.css")));

@@ -157,27 +157,41 @@ const MatchAnalysis = (() => {
     return names
   }
 
-  function players(squad, save, scope) {
+  function players(squad, save, scope, includeLinked=false) {
     const html = squad?.players || []
     const byName = uniqueNames(save?.players || [], 'name')
     const byLabel = uniqueNames(html, '이름')
     const roster = []
     const byUid = new Map()
-    for (const row of html) {
-      // HTML exports may omit UIDs. Only attach an unambiguous imported identity.
-      const p = byLabel.get(row['이름']) && byName.get(row['이름'])
+    const saved = squad?.save_uids?.length ? uniqueNames(save?.players || [], 'uid') : null
+    for (const [i,row] of html.entries()) {
+      // Projected rows are ordered by their save UIDs. A namesake must never
+      // take over a row after a signing or a change of squad.
+      const match = saved?.get(squad.save_uids[i])
+      const p = saved ? (match?.name===row['이름'] ? match : null)
+        : byLabel.get(row['이름']) && byName.get(row['이름'])
       const uid = p?.uid
       const ca = p?.ca
       const profile = {
         key: uid == null ? `html-${roster.length}` : playerKey(uid),
         uid, name:row['이름'], html:row, position:row['포지션'], entries:[],
-        ca, pa:p?.pa, teamId:p?.team_id,
+        ca, pa:p?.pa, teamId:p?.team_id, relation:p?.identity?.relation,
         change:p?.previous_ca != null && ca != null ? ca - p.previous_ca : null,
         base:ca != null && /^\d+$/.test(row['현재 기량']) ? ca - Number(row['현재 기량']) : null,
         growth:p?.pa != null && ca != null ? p.pa - ca : null
       }
       roster.push(profile)
       if (uid != null) byUid.set(uid, profile)
+    }
+    // Optional gallery rows come from the save, and must not be counted
+    // as members of the exported squad or matched using a name alone.
+    if (includeLinked) for (const p of save?.players || []) {
+      if (p.identity?.baseline !== false || !validId(p.uid) || byUid.has(p.uid)) continue
+      const profile = {key:playerKey(p.uid), uid:p.uid, name:p.name, entries:[],
+        ca:p.ca, pa:p.pa, linked:p.identity.relation,
+        change:p.previous_ca!=null ? p.ca-p.previous_ca : null}
+      byUid.set(p.uid, profile)
+      roster.push(profile)
     }
     const inRange = new Set(scope.recent)
     for (const g of scope.history) {

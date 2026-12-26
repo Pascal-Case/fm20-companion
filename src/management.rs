@@ -245,7 +245,7 @@ pub struct Report {
     as_of: Option<String>,
     pub as_of_source: Option<String>,
     club_matches_28d: Option<usize>,
-    training: Option<training::Plan>,
+    pub(crate) training: Option<training::Plan>,
     #[serde(default)]
     training_error: Option<String>,
     recovery_table_read: bool,

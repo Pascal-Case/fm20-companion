@@ -18,6 +18,9 @@ pub struct Squad {
     pub imported_unix_ms: u64,
     #[serde(default)]
     pub date_hint: Option<String>,
+    /// Present only on a projected squad. One save UID per row, including namesakes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub save_uids: Vec<u32>,
 }
 
 fn parse(html: &str) -> Result<Vec<BTreeMap<String, String>>> {
@@ -97,6 +100,7 @@ pub fn load(path: &Path) -> Result<Squad> {
         source,
         players,
         date_hint,
+        save_uids: vec![],
         file_modified_unix_ms: crate::millis(path.metadata()?.modified()?),
         imported_unix_ms: crate::now(),
     })
