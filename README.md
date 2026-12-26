@@ -1,8 +1,8 @@
-# FM20 Companion 0.4.10-beta.15
+# FM20 Companion 0.4.10
 
 [![Windows CI](https://github.com/Pascal-Case/fm20-companion/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Pascal-Case/fm20-companion/actions/workflows/ci.yml)
-[![베타 포함 최신 릴리스](https://img.shields.io/github/v/release/Pascal-Case/fm20-companion?include_prereleases&label=release)](https://github.com/Pascal-Case/fm20-companion/releases)
-[![Windows x64 다운로드](https://img.shields.io/badge/Windows_x64-ZIP-176b46)](https://github.com/Pascal-Case/fm20-companion/releases)
+[![최신 정식 릴리스](https://img.shields.io/github/v/release/Pascal-Case/fm20-companion?label=release)](https://github.com/Pascal-Case/fm20-companion/releases/latest)
+[![Windows x64 다운로드](https://img.shields.io/badge/Windows_x64-ZIP-176b46)](https://github.com/Pascal-Case/fm20-companion/releases/latest)
 
 Football Manager 2020을 플레이하면서 지난 경기와 선수단 변화를 확인하는 Windows x64용 Rust 앱입니다. 게임에 입력을 보내거나 원본 세이브를 수정하지 않습니다. 분석은 읽기 전용이며, [유망주 생성 조정](#유망주-생성-조정)을 직접 실행할 때만 별도 세이브를 만듭니다. 세이브 분석과 유망주 조정은 PC에서 처리합니다. **`.env`에 OpenAI 키가 있으면** 일반 대시보드에서 새 구단 소식과 관련 팬 글을 OpenAI로 자동 전송하며 개인 계정에 API 요금이 발생합니다.
 
