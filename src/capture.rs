@@ -112,7 +112,7 @@ fn clock_only(
     confirm: bool,
 ) -> bool {
     !confirm
-        && board.is_some_and(|b| !b.shifted && !b.paused)
+        && board.is_some_and(|b| !b.shifted && !b.paused && b.clock.is_some())
         && last_full.is_some_and(|t| t.elapsed() < Duration::from_secs(3))
 }
 
@@ -188,14 +188,18 @@ impl Reader {
         Ok(bitmap)
     }
 
-    pub fn read(&mut self, confirm: bool) -> Result<Frame> {
+    pub fn read(
+        &mut self,
+        confirm: bool,
+        known: &std::collections::HashSet<String>,
+    ) -> Result<Frame> {
         let bitmap = self.frame()?;
         let captured_ms = crate::now();
         let board = crate::board::Top::from_bitmap(&bitmap)
-            .and_then(|top| top.read(&self.engine))
-            .unwrap_or_default();
+            .ok()
+            .and_then(|top| top.read(&self.engine, known));
         // Read the clock every pass and the rest of a playing screen less often.
-        // A shifted/end-of-match panel always needs its full text immediately.
+        // FM can replace the clock with an end label without moving the score.
         if clock_only(board.as_ref(), self.last_full, confirm) {
             bitmap.Close()?;
             return Ok(Frame {
@@ -258,6 +262,20 @@ impl Drop for Reader {
 mod tests {
     use super::*;
     use crate::{board::Board, live, matches::Book};
+
+    #[test]
+    fn missing_clock_requires_full_text_even_on_an_unshifted_board() {
+        let board = Board {
+            home: "Blue".into(),
+            away: "Red".into(),
+            home_goals: 2,
+            away_goals: 0,
+            clock: None,
+            paused: false,
+            shifted: false,
+        };
+        assert!(!clock_only(Some(&board), Some(Instant::now()), false));
+    }
 
     #[test]
     fn candidate_requires_a_second_full_read_while_the_clock_is_running() {

@@ -51,10 +51,11 @@ fn pack_roots(graphics: &Path) -> Vec<PathBuf> {
     roots
 }
 
-fn png(path: &Path, budget: &mut usize) -> Option<String> {
+pub(crate) fn png(path: &Path, limit: usize, budget: &mut usize) -> Option<String> {
     let file = fs::File::open(path).ok()?;
-    let size = usize::try_from(file.metadata().ok()?.len()).ok()?;
-    if !(45..=MAX_FILE.min(*budget)).contains(&size) {
+    let metadata = file.metadata().ok()?;
+    let size = usize::try_from(metadata.len()).ok()?;
+    if !metadata.is_file() || !(45..=limit.min(*budget)).contains(&size) {
         return None;
     }
     let mut bytes = Vec::with_capacity(size);
@@ -65,8 +66,8 @@ fn png(path: &Path, budget: &mut usize) -> Option<String> {
     {
         return None;
     }
-    for edge in bytes[16..24].chunks_exact(4) {
-        if !(1..=1024).contains(&u32::from_be_bytes(edge.try_into().ok()?)) {
+    for &edge in bytes[16..24].as_chunks::<4>().0 {
+        if !(1..=1024).contains(&u32::from_be_bytes(edge)) {
             return None;
         }
     }
@@ -105,7 +106,10 @@ fn lookup(
             continue;
         }
         let file = format!("{id}.png");
-        if let Some(data) = dirs.iter().find_map(|d| png(&d.join(&file), budget)) {
+        if let Some(data) = dirs
+            .iter()
+            .find_map(|d| png(&d.join(&file), MAX_FILE, budget))
+        {
             result.insert(id, data);
         }
     }

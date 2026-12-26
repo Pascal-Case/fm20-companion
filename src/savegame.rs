@@ -15,10 +15,14 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[path = "roster.rs"]
+pub(crate) mod roster;
 #[path = "savecopy.rs"]
 mod savecopy;
 #[path = "youth.rs"]
 pub mod youth;
+
+pub const PLAYER_SCHEMA: u8 = 2;
 
 #[derive(Clone, Serialize, Deserialize, Debug)]
 pub struct Player {
@@ -28,6 +32,8 @@ pub struct Player {
     pub uid: u32,
     pub team_id: u32,
     pub birth_year: u16,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub birth_day: Option<u16>,
     pub ca: u16,
     pub pa: u16,
     #[serde(default)]
@@ -62,6 +68,8 @@ pub struct Snapshot {
     pub player_schema: u8,
     #[serde(default)]
     pub club_id: Option<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub departures: Vec<u32>,
     pub source: String,
     pub source_size: u64,
     pub file_modified_unix_ms: u64,
@@ -329,16 +337,23 @@ fn accepted(year: u16, age: Option<u16>, birth: u16) -> bool {
 }
 
 // Join using names and age, never using CA or PA as the matching key.
-fn parse_players(data: &[u8], year: u16, base: &Squad) -> Result<(Vec<Player>, Option<u32>)> {
+fn parse_players(
+    data: &[u8],
+    year: u16,
+    base: &Squad,
+    prior: Option<&roster::Tracker>,
+) -> Result<(Vec<Player>, Option<u32>, Vec<u32>)> {
     let d = dictionary(data)?;
     let mut wanted = HashMap::new();
-    for row in &base.players {
-        let name = &row["이름"];
-        let age = row.get("나이").and_then(|s| s.parse::<u16>().ok());
-        wanted
-            .entry(key(name))
-            .and_modify(|v| *v = None)
-            .or_insert(Some((name, age)));
+    if prior.is_none() {
+        for row in &base.players {
+            let name = &row["이름"];
+            let age = row.get("나이").and_then(|s| s.parse::<u16>().ok());
+            wanted
+                .entry(key(name))
+                .and_modify(|v| *v = None)
+                .or_insert(Some((name, age)));
+        }
     }
     let mut found = Vec::new();
     let mut pending = Vec::new();
@@ -370,6 +385,11 @@ fn parse_players(data: &[u8], year: u16, base: &Squad) -> Result<(Vec<Player>, O
     }
     if let Some(start) = header {
         parse_identity(&data[start..], year, &d, &wanted, &mut found, &mut pending)
+    }
+    if let Some(prior) = prior {
+        // All candidates went to pending. Never rejoin a new signing to a
+        // previous export by name, or reject a player for having a birthday.
+        return prior.resolve(pending);
     }
     // Multiple players with the same name and age may exist in the world.
     // Prefer a verified group of teammates. Never break a tie using ability.
@@ -419,13 +439,14 @@ fn parse_players(data: &[u8], year: u16, base: &Squad) -> Result<(Vec<Player>, O
         }
     }
     found.sort_by_key(|p| p.uid);
-    Ok((found, club))
+    Ok((found, club, vec![]))
 }
 // Contract references can include the parent, loan and future teams.
 // They must repeat THIS player's ordinal. Never label every link as employment.
 fn links(record: &[u8], surname: usize) -> Vec<u32> {
     let ordinal = (num(record, 0) + 1).to_le_bytes();
-    let start = surname.saturating_sub(2048);
+    // A parent contract may precede a long series of loan agreements.
+    let start = surname.saturating_sub(16 * 1024);
     let mut result = vec![];
     for dx in memmem::find_iter(&record[start..surname - 4], &ordinal) {
         let i = start + dx;
@@ -458,7 +479,7 @@ fn infer_club(players: &[Player]) -> Option<u32> {
 fn relation(club: u32, team: u32, links: &[u32]) -> &'static str {
     if team == club {
         "first_team"
-    } else if links == [club] {
+    } else if team != u32::MAX && links == [club] {
         "other_squad_candidate"
     } else if links.first() == Some(&club) && links.contains(&team) {
         "loan_out_candidate"
@@ -493,6 +514,8 @@ impl Candidate<'_> {
             pa: short(record, 21),
             previous_ca: None,
             birth_year: short(record, self.surname + 14),
+            birth_day: Some(short(record, self.surname + 12) & 511)
+                .filter(|n| (1..=366).contains(n)),
             condition_candidate: short(record, 116),
             sharpness_candidate: short(record, 120),
             management: Some(crate::management::PlayerState::read(record, self.surname)),
@@ -677,9 +700,18 @@ pub fn read(
     base: &Squad,
     window: Option<crate::fixtures::Window>,
 ) -> Result<Snapshot> {
+    read_tracked(src, base, window, None)
+}
+
+pub(crate) fn read_tracked(
+    src: &Source,
+    base: &Squad,
+    window: Option<crate::fixtures::Window>,
+    prior: Option<&roster::Tracker>,
+) -> Result<Snapshot> {
     let mut archive = open_source(src)?;
     let (data, year, day_code, has_summary_date) = database(&mut archive)?;
-    let (mut players, club_id) = parse_players(&data, year, base)?;
+    let (mut players, club_id, departures) = parse_players(&data, year, base, prior)?;
     drop(data);
     let tactical_settings = club_id.and_then(|team| {
         let table = archive.get("tactics_man", 32 * 1024 * 1024).ok()?;
@@ -722,9 +754,10 @@ pub fn read(
         }
     }
     Ok(Snapshot {
+        departures,
         management: Some(management),
         tactical_settings,
-        player_schema: 1,
+        player_schema: PLAYER_SCHEMA,
         club_id,
         source: src.name(),
         source_size: src.size,
@@ -746,6 +779,22 @@ pub fn read(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn long_loan_chain_keeps_the_parent_club() {
+        let mut record = [0u8; 3200];
+        record[..4].copy_from_slice(&400u32.to_le_bytes());
+        for (i, team) in [(420, 542u32), (2900, 1903)] {
+            record[i - 4..i].copy_from_slice(&[1, 0, 108, 7]);
+            record[i..i + 4].copy_from_slice(&401u32.to_le_bytes());
+            record[i + 4..i + 8].copy_from_slice(&team.to_le_bytes());
+            record[i + 12] = 1;
+        }
+        let clubs = links(&record, 3000);
+        assert_eq!(clubs, [542, 1903]);
+        assert_eq!(relation(542, 1903, &clubs), "loan_out_candidate");
+        assert_eq!(relation(542, u32::MAX, &[542]), "future_link_candidate");
+    }
+
     #[test]
     fn distant_ordinal_requires_both_contract_and_training_record() {
         let mut b = [0u8; 450];

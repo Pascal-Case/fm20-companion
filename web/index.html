@@ -4,28 +4,53 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; img-src data:; base-uri 'none'; form-action 'none'">
-<title>FM20 Companion /*VERSION*/ · 경기 분석과 선수단</title>
-<style>/*STYLE*/
+<title>FM20 Companion · 경기 분석과 선수단</title>
+<style>
+:root{--stadium:url("data:image/jpeg;base64,/*STADIUM*/")}
+/*STYLE*/
 /*MATCHDAY_STYLE*/
 /*REMATCH_STYLE*/
+/*RECORDS_STYLE*/
+/*SEASON_STYLE*/
+/*SOCIAL_STYLE*/
+/*WORLD_STYLE*/
 /*TRAINING_STYLE*/</style>
 </head>
 <body>
 <header>
-  <div class="brand"><svg width="30" height="32" viewBox="0 0 34 36" aria-hidden="true">
-  <path d="M2 3 17 1 32 3V17Q32 27 17 35 2 27 2 17Z" fill="currentColor"/>
-  <path d="M8 10H26M8 17H21M8 24H16" fill="none" stroke="var(--base)" stroke-width="3.4"/>
-  </svg><div>FM20 <span>Companion</span></div></div>
+  <div class="brand" role="img" aria-label="FM20 Companion">
+    <svg class="crest" aria-hidden="true" viewBox="0 0 64 64">
+      <path fill="var(--gold)" d="M4 8Q19 7 32 1Q45 7 60 8V29C60 45 48 55 32 63C16 55 4 45 4 29Z"/>
+      <path fill="var(--base)" d="M7 11Q20 10 32 4.4Q44 10 57 11V29Q57 47 32 59.3Q7 47 7 29Z"/>
+      <path fill="var(--field)" d="M10 13.6Q22 12 32 7.6Q42 12 54 13.6V29Q54 45.7 32 56.4Q10 45.7 10 29Z"/>
+      <path fill="var(--gold)" d="M14 17H30V21H19V25H27V29H19V38L14 33Z M29 24L29 17H33L39.5 26L46 17H50V33L45.5 38V25L39.5 33L33.5 25V37H29Z"/>
+      <path fill="var(--gold)" d="M32 9 33.2 11.6 36 12.5 33.2 13.5 32 16 30.8 13.5 28 12.5 30.8 11.6Z"/>
+      <path fill="var(--gold)" d="M17 39H23L24.3 42H20ZM47 39H41L39.7 42H44Z"/>
+      <circle cx="32" cy="45" r="7.8" fill="var(--base)"/>
+      <circle cx="32" cy="45" r="6.6" fill="var(--ink)"/>
+      <path fill="var(--base)" d="M32 41.5 35.35 44 34.05 47.8H29.95L28.65 44Z"/>
+      <path fill="none" d="M32 41.7V38.5 M35 44L38.7 43 M34 47.6 36 50.6 M30 47.6 28 50.6 M28.8 44 25.5 43" stroke="var(--base)" stroke-width="1.2" stroke-linejoin="round"/>
+      <path fill="var(--base)" d="M29.5 38.8 32 40.3 34.5 38.8 M37.8 41.3 36.7 43.5 38.6 45.2 M37.8 49.2 34.8 49.2 34.3 51.5 M29.7 51.5 29.2 49.2 26.2 49.2 M25.4 45.2 27.3 43.5 26.2 41.3Z"/>
+    </svg>
+    <svg class="wordmark" aria-hidden="true" viewBox="0 0 86 22">
+      <path fill="var(--ink)" d="M0 0H18V6H16L14 2H7V10H12L13 7H14.5V15H13L12 12H7V20L10 21V22H0V21L2.5 20V2L0 1Z M20 0H28L34 15L40 0H48V1L45.5 2V20L48 21V22H38V21L41 20V4L33.5 22H32L24.5 4V20L27 21V22H20V21L22.5 20V2L20 1Z"/>
+      <path fill="var(--gold)" d="M50 7V2Q53 0 58 0C69 0 67 10 61 14L55 18H63L65 15H66L65 22H50V20C58 12 61 10 61 6Q61 2 57 2Q53 2 52 7Z M68 11Q68 0 77 0Q86 0 86 11Q86 22 77 22Q68 22 68 11Z M73 11Q73 20.5 77 20.5Q81 20.5 81 11Q81 1.5 77 1.5Q73 1.5 73 11" fill-rule="evenodd"/>
+    </svg>
+    <span>Companion</span>
+  </div>
   <nav id="mainnav" aria-label="화면">
-    <button data-page="match" aria-current="page">경기 분석</button>
-    <button data-page="players">선수단</button>
-    <button data-page="training">훈련</button>
-    <button data-page="live">실시간</button>
+    <button data-page="match" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4.5" width="20" height="15" rx="2"/><path d="M12 5v14M2 9h3v6H2m20-6h-3v6h3"/><circle cx="12" cy="12" r="3"/></svg>경기 분석</button>
+    <button data-page="season"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v5c0 5-3.2 8-6 8s-6-3-6-8zM6 5H2c0 4 1.5 6.5 5 7m11-7h4c0 4-1.5 6.5-5 7m-5 4v5m-4 0h8"/></svg>시즌 결산</button>
+    <button data-page="players"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="7.5" r="3.8"/><path d="M2 20c0-7.8 14-7.8 14 0M16 4a3.8 3.8 0 0 1 0 7.1M18 14.6c2.7.7 4 2.4 4 5.4"/></svg>선수단</button>
+    <button data-page="training"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20 10.5 4q1.5-3 3 0L20 20M2 20h20M9 8h6m-8 5h10"/></svg>훈련</button>
+    <button data-page="social"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17V6q0-3 3-3h12q3 0 3 3v9q0 3-3 3H9l-6 3zM7 9h10M7 13h6"/></svg>SNS</button>
+    <button data-page="world" title="Companion World"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m2 13 10-5 10 5v4l-10 5-10-5zM2 13l10 5 10-5M12 8V1l6 2-6 2M12 18v4"/></svg>World</button>
+    <button data-page="live"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="2" fill="currentColor"/><path d="M7.8 7.8a6 6 0 0 0 0 8.4m8.4 0a6 6 0 0 0 0-8.4M5 5a10 10 0 0 0 0 14m14 0a10 10 0 0 0 0-14"/></svg>실시간</button>
   </nav>
   <div class="actions">
   <button id="fontButton" aria-label="글꼴 설정" aria-haspopup="dialog" aria-controls="fontDialog" title="글꼴 설정" disabled><b aria-hidden="true">Aa</b><span>글꼴</span></button>
-  <button id="compact" aria-pressed="false" title="화면 밀도 전환"><svg width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M1 3h14M1 8h14M1 13h14M4 3v10"/></svg>컴팩트</button>
-  <button id="connection" data-page="source" title="수집 상태와 자료 출처"><i></i><span id="status">연결 준비 중</span><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="10" cy="10" r="8"/><path d="M10 9v5M10 5v2"/></svg></button>
+  <button id="compact" aria-label="컴팩트" aria-pressed="false" title="화면 밀도 전환"><svg width="17" height="17" viewBox="0 0 16 16" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M1 3h14M1 8h14M1 13h14M4 3v10"/></svg><span>컴팩트</span></button>
+  <button id="connection" data-page="source" title="수집 상태와 자료 출처 · FM20 Companion /*VERSION*/"><i></i><span id="status" role="status">연결 준비 중</span><span class="sr-only">수집 상태와 자료 출처</span><svg width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><circle cx="10" cy="10" r="8"/><path d="M10 9v5M10 5v2"/></svg></button>
   </div>
 </header>
 <dialog id="fontDialog" aria-labelledby="fontHeading">
@@ -52,28 +77,38 @@
   </div>
 </dialog>
 <dialog id="youthDialog" aria-labelledby="youthTitle">
-  <div class="youth-head"><h2 id="youthTitle">유망주 생성 조정</h2><small>실험 기능</small></div>
+  <div class="youth-head">
+    <h2 id="youthTitle">유망주 생성 조정</h2>
+    <strong id="youthApplied"></strong>
+  </div>
   <p id="youthSource"></p>
-  <p>앞으로 생성될 선수의 수준에 영향을 주는 국가별 유소년 평점을 낮춥니다. 이미 생성된 선수의 현재 기량과 잠재 기량은 그대로입니다.</p>
   <div id="youthOptions" hidden>
     <div class="youth-settings">
-      <label for="youthRate">유소년 평점 감소율</label>
-      <select id="youthRate"></select>
-      <span id="youthCount"></span>
+      <label for="youthRate">기본값 대비 하향률</label>
+      <span><input id="youthRate" type="number" min="0" max="50" step="1" placeholder="0~50" inputmode="numeric"> %</span>
+      <button id="youthApply">전체 일괄 조정</button>
+      <button id="youthReset">전체 기본값 복원</button>
     </div>
-    <div class="youth-list" tabindex="0" role="region" aria-label="국가별 평점 미리보기">
+    <p id="youthHint" class="muted"></p>
+    <div class="youth-filter">
+      <input id="youthSearch" type="search" aria-label="국가·지역 검색" placeholder="국가·지역 검색">
+      <label><input id="youthChanged" type="checkbox"> 변경만 보기</label>
+      <span id="youthCount" role="status"></span>
+    </div>
+    <div class="youth-list" tabindex="0" role="region" aria-label="국가별 유소년 평점">
       <table>
-        <thead><tr><th>국가·지역</th><th>현재 평점</th><th>사본 평점</th></tr></thead>
+        <thead><tr><th>국가·지역</th><th>기본</th><th>현재</th><th>사본 평점</th><th>변화</th><th>개별 복원</th></tr></thead>
         <tbody id="youthRows"></tbody>
       </table>
+      <p id="youthEmpty" hidden></p>
     </div>
-    <p class="muted">감소율은 평점에 적용됩니다. 고포텐 선수 수가 같은 비율로 줄어들지는 않습니다.</p>
-    <p class="youth-note">저장하지 않은 진행 사항은 사본에 포함되지 않습니다. 원본을 보관하고 FM20에서 사본을 불러오세요.</p>
+    <p class="youth-note muted">앞으로 생성될 선수에만 영향을 줍니다. 기존 선수의 CA·PA와 원본 파일은 그대로 유지됩니다.</p>
   </div>
   <p id="youthStatus" role="status"></p>
   <div class="youth-actions">
+    <button id="youthUndo" hidden>변경 취소</button>
     <button id="youthClose" autofocus>닫기</button>
-    <button id="youthRetry" hidden>다시 미리 보기</button>
+    <button id="youthRetry" hidden>다시 읽기</button>
     <button id="youthCopy" hidden>사본 만들기</button>
   </div>
 </dialog>
@@ -92,12 +127,22 @@
   <div id="mdBody"></div>
 </dialog>
 <div id="warning" role="status" hidden></div>
-<main id="page"><div class="empty">최근 저장본을 확인하고 있습니다.</div></main>
+<main id="page" tabindex="-1"><div class="empty" role="status">최근 저장본을 확인하고 있습니다.</div></main>
 <footer><span id="source"></span><span id="timing"></span></footer>
 <script>/*ANALYSIS*/
+/*SEASON*/
+/*RECORDS*/
+/*RECORDS_VIEW*/
+/*SEASON_VIEW*/
 /*FONTS*/
 /*YOUTH*/
 /*TRAINING*/
+/*SOCIAL*/
+/*WORLD_TRAINING*/
+/*WORLD_DRILLS*/
+/*WORLD_BRIDGE*/
+/*WORLD_SCENE*/
+/*WORLD*/
 /*REPLAY*/
 /*MATCHDAY*/
 /*REMATCH*/

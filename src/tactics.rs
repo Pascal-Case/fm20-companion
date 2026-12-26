@@ -45,7 +45,7 @@ fn num(b: &[u8], i: usize) -> Option<u32> {
 fn wide(b: &[u8], i: usize) -> Option<u64> {
     Some(u64::from_le_bytes(b.get(i..i + 8)?.try_into().ok()?))
 }
-fn bits(b: &[u8]) -> Vec<u8> {
+pub(crate) fn bits(b: &[u8]) -> Vec<u8> {
     (0..b.len() * 8)
         .filter(|&i| b[i / 8] & (1 << (i % 8)) != 0)
         .map(|i| i as u8)

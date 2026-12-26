@@ -5,10 +5,12 @@ mod capture;
 mod dashboard;
 mod details;
 mod events;
+mod faces;
 mod fixtures;
 mod fonts;
 mod formation;
 mod history;
+mod kits;
 mod live;
 mod logos;
 mod management;
@@ -17,9 +19,11 @@ mod medical;
 mod profile;
 mod savegame;
 mod setpieces;
+mod social;
 mod sources;
 mod squad;
 mod tactics;
+mod terraces;
 mod training;
 mod training_view;
 mod ui;
@@ -73,14 +77,29 @@ struct Reading {
 // updated live readings and the persisted save cache contain no image bytes.
 #[derive(Serialize)]
 struct Table {
+    terraces: terraces::Board,
     squad: squad::Squad,
     save: Option<savegame::Snapshot>,
     logos: logos::Logos,
 }
 
 impl Table {
-    fn new(folder: &Path, squad: &squad::Squad, save: Option<&savegame::Snapshot>) -> Self {
+    fn new(
+        dir: &Path,
+        folder: &Path,
+        squad: &squad::Squad,
+        save: Option<&savegame::Snapshot>,
+        started: u64,
+        transfer_update: bool,
+    ) -> Self {
+        let terraces = save
+            .map(|s| terraces::observe(dir, folder, squad, s, started))
+            .unwrap_or_default();
+        if transfer_update && let Some(s) = save {
+            social::record_changes(dir, s);
+        }
         Self {
+            terraces,
             squad: squad.clone(),
             save: save.cloned(),
             logos: logos::load(folder, save),
@@ -157,18 +176,28 @@ fn empty_reading(
         history_error: None,
     }
 }
-fn read(reader: &mut Option<capture::Reader>, confirm: bool) -> Result<capture::Frame> {
+fn read(
+    reader: &mut Option<capture::Reader>,
+    confirm: bool,
+    known: &std::collections::HashSet<String>,
+) -> Result<capture::Frame> {
     if reader.is_none() {
         *reader = Some(capture::Reader::new()?);
     }
-    let f = reader.as_mut().unwrap().read(confirm)?;
+    let f = reader.as_mut().unwrap().read(confirm, known)?;
     anyhow::ensure!(
         f.board.is_some() || !f.lines.is_empty(),
         "읽을 수 있는 글자가 없습니다"
     );
     Ok(f)
 }
-fn collect(dir: &Path, tx: mpsc::Sender<Update>, once: bool, stop: &AtomicBool) -> Result<()> {
+fn collect(
+    dir: &Path,
+    tx: mpsc::Sender<Update>,
+    once: bool,
+    stop: &AtomicBool,
+    roster: mpsc::Receiver<u64>,
+) -> Result<()> {
     let _apt = capture::Apartment::init()?;
     let folder = documents()?;
     let mut src = sources::Sources::open(dir);
@@ -176,9 +205,12 @@ fn collect(dir: &Path, tx: mpsc::Sender<Update>, once: bool, stop: &AtomicBool) 
     let mut db = history::History::open(dir);
     let mut synced = 0;
     let mut sent_observations = None;
+    let started = now();
     let mut retry_db = 0;
     let mut db_error = None;
     let mut reader = None;
+    let mut club_revision = None;
+    let mut club_names = std::collections::HashSet::new();
     let mut last = None;
     let mut sent = 0;
     let mut failures = 0;
@@ -189,12 +221,12 @@ fn collect(dir: &Path, tx: mpsc::Sender<Update>, once: bool, stop: &AtomicBool) 
         if stop.load(Ordering::Acquire) {
             break;
         }
-        src.refresh(dir, &folder, once);
+        src.refresh(dir, &folder, once, roster.try_recv().ok());
         // Let a cached squad or a completed save analysis reach the UI before
         // a slow full-window OCR call. No screen freshness is implied here.
         if !once
             && sent != src.revision
-            && let Some(squad) = &src.squad
+            && let Some(squad) = src.current()
         {
             sent = src.revision;
             let initial = empty_reading(
@@ -207,7 +239,14 @@ fn collect(dir: &Path, tx: mpsc::Sender<Update>, once: bool, stop: &AtomicBool) 
             if tx
                 .send(Update {
                     reading: initial,
-                    table: Some(Table::new(&folder, squad, src.snapshot.as_ref())),
+                    table: Some(Table::new(
+                        dir,
+                        &folder,
+                        squad,
+                        src.snapshot.as_ref(),
+                        started,
+                        src.transfer_update,
+                    )),
                     trends: None,
                     observed_history: None,
                 })
@@ -217,11 +256,20 @@ fn collect(dir: &Path, tx: mpsc::Sender<Update>, once: bool, stop: &AtomicBool) 
             }
         }
         let mut r = empty_reading("waiting", "FM2020 실행 대기 중", last, &src, &book);
-        match read(&mut reader, book.needs_confirmation(now())) {
+        if club_revision != Some(src.revision) {
+            club_names.clear();
+            if let Some(history) = src.snapshot.as_ref().and_then(|s| s.history.as_ref()) {
+                for side in history.matches.iter().flat_map(|m| &m.sides) {
+                    club_names.insert(board::label(&side.name));
+                }
+            }
+            club_revision = Some(src.revision);
+        }
+        match read(&mut reader, book.needs_confirmation(now()), &club_names) {
             Ok(f) => {
                 let ms = now();
                 last = Some(ms);
-                let screen = live::recognize(&f, src.squad.as_ref());
+                let screen = live::recognize(&f, src.current());
                 if trace && screen.board.is_some() {
                     let samples = dir.join("samples");
                     let header: Vec<_> = f.words.iter().filter(|w| w.y < f.height / 10).collect();
@@ -264,7 +312,7 @@ fn collect(dir: &Path, tx: mpsc::Sender<Update>, once: bool, stop: &AtomicBool) 
             }
         }
         if !once && src.job_finished() {
-            src.refresh(dir, &folder, false);
+            src.refresh(dir, &folder, false, roster.try_recv().ok());
             r.sources = src.state.clone();
         }
         let mut trends = None;
@@ -320,9 +368,16 @@ fn collect(dir: &Path, tx: mpsc::Sender<Update>, once: bool, stop: &AtomicBool) 
         let on_board = r.screen.as_ref().is_some_and(|s| s.board.is_some());
         let table = if !once && sent != src.revision {
             sent = src.revision;
-            src.squad
-                .as_ref()
-                .map(|s| Table::new(&folder, s, src.snapshot.as_ref()))
+            src.current().map(|s| {
+                Table::new(
+                    dir,
+                    &folder,
+                    s,
+                    src.snapshot.as_ref(),
+                    started,
+                    src.transfer_update,
+                )
+            })
         } else {
             None
         };
@@ -377,6 +432,10 @@ fn run() -> Result<()> {
         );
     fs::create_dir_all(&dir)?;
     let args: Vec<_> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a.starts_with("--social-")) {
+        let _writer = lock(&dir)?;
+        return social::command(&dir, &args);
+    }
     if args
         .iter()
         .any(|a| a == "--analyze-save" || a == "--output")
@@ -405,17 +464,18 @@ fn run() -> Result<()> {
     }
     let _writer = lock(&dir)?;
     let (tx, rx) = mpsc::channel();
+    let (roster_tx, roster_rx) = mpsc::sync_channel(1);
     let stopped = Arc::new(AtomicBool::new(false));
     if std::env::args().any(|s| s == "--once") {
-        return collect(&dir, tx, true, &stopped);
+        return collect(&dir, tx, true, &stopped, roster_rx);
     }
     let target = dir.clone();
     let stop = stopped.clone();
-    let worker = thread::spawn(move || collect(&target, tx, false, &stop));
+    let worker = thread::spawn(move || collect(&target, tx, false, &stop, roster_rx));
     let ui_result = if std::env::args().any(|s| s == "--classic") {
         ui::show(rx, &dir)
     } else {
-        dashboard::show(&rx, &dir).or_else(|e| {
+        dashboard::show(&rx, &dir, roster_tx).or_else(|e| {
             let _ = std::fs::write(dir.join("dashboard-error.log"), format!("{e:#}"));
             ui::show(rx, &dir)
         })
@@ -431,6 +491,7 @@ fn main() {
     if let Err(err) = run() {
         if std::env::args().any(|s| {
             s.starts_with("--youth-")
+                || s.starts_with("--social-")
                 || matches!(
                     s.as_str(),
                     "--once" | "--status" | "--export" | "--analyze-save" | "--output"

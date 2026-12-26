@@ -6,14 +6,655 @@ const assert=require('node:assert/strict')
 const {readFileSync}=require('node:fs')
 const {join}=require('node:path')
 const {chromium}=require('playwright')
+const blue='rgb(119, 185, 255)',red='rgb(255, 148, 136)'
 const read=name=>readFileSync(join(__dirname,'..','web',name),'utf8')
 const page=read('index.html').replace('/*STYLE*/',read('style.css'))
+  .replace('/*STADIUM*/',readFileSync(join(__dirname,'..','web','stadium.jpg')).toString('base64'))
   .replace('/*ANALYSIS*/',read('analysis.js')).replace('/*FONTS*/',read('fonts.js')).replace('/*REPLAY*/',read('replay.js'))
   .replace('/*MATCHDAY_STYLE*/',read('matchday.css')).replace('/*MATCHDAY*/',read('matchday.js'))
   .replace('/*REMATCH_STYLE*/',read('rematch.css')).replace('/*REMATCH*/',read('rematch.js'))
   .replace('/*YOUTH*/',read('youth.js'))
+  .replace('/*SEASON*/',read('season.js')).replace('/*SEASON_VIEW*/',read('season-view.js'))
+  .replace('/*SEASON_STYLE*/',read('season.css'))
+  .replace('/*RECORDS*/',read('records.js')).replace('/*RECORDS_VIEW*/',read('records-view.js'))
+  .replace('/*RECORDS_STYLE*/',read('records.css'))
   .replace('/*TRAINING_STYLE*/',read('training.css')).replace('/*TRAINING*/',read('training.js'))
+  .replace('/*SOCIAL_STYLE*/',read('social.css')).replace('/*SOCIAL*/',read('social.js'))
+  .replace('/*WORLD_TRAINING*/',read('world-training.js'))
+  .replace('/*WORLD_DRILLS*/',read('world-drills.js'))
+  .replace('/*WORLD_BRIDGE*/',read('world-bridge.js'))
+  .replace('/*WORLD_STYLE*/',read('world.css')).replace('/*WORLD_SCENE*/',read('world-scene.js')).replace('/*WORLD*/',read('world.js'))
   .replace('/*APP*/',read('app.js'))
+  .replaceAll('/*VERSION*/','0.0.0-test')
+
+test('The crest, navigation and connection fit the dashboard in both densities',async t=>{
+ const browser=await chromium.launch({executablePath:process.env.QA_BROWSER||undefined})
+ t.after(()=>browser.close())
+ const p=await browser.newPage({offline:true,reducedMotion:'reduce'})
+ await p.setContent(page)
+ await p.evaluate(v=>{receive(v);receive({state:'snapshot'})},snapshot(2))
+ assert.equal(await p.title(),'FM20 Companion · 2경기 · 3명')
+ assert.ok(await p.getByRole('img',{name:'FM20 Companion'}).isVisible())
+ await p.click('#mainnav [data-page=season]')
+ assert.equal(await p.locator('#mainnav [aria-current=page]').innerText(),'시즌 결산')
+ for(const width of [320,681,760,941,1211,1366,1915]){
+  await p.setViewportSize({width,height:860})
+  for(let i=0;i<2;i++){
+   const fits=await p.evaluate(()=>{
+    const bounds=s=>document.querySelector(s).getBoundingClientRect()
+    const brand=bounds('.brand'),nav=bounds('#mainnav'),actions=bounds('.actions')
+    return brand.left>=0 && brand.right<=actions.left && actions.right<=innerWidth &&
+     (innerWidth<=680 ? nav.top>=brand.bottom : brand.right<=nav.left && nav.right<=actions.left) &&
+     [...document.querySelectorAll('header button')].every(b=>b.clientWidth>=b.scrollWidth)
+   })
+   assert.ok(fits,`header overflow at ${width}px`)
+   await p.getByRole('button',{name:'컴팩트',exact:true}).click()
+  }
+ }
+ await p.click('#connection')
+ assert.match(await p.innerText('.source h1'),/FM20 Companion 0\.0\.0-test/)
+})
+
+test('First connection, fixture lookup and roster inspection stay usable without a native bridge',async t=>{
+ const browser=await chromium.launch({executablePath:process.env.QA_BROWSER||undefined})
+ t.after(()=>browser.close())
+ const p=await browser.newPage({viewport:{width:760,height:540},offline:true,reducedMotion:'reduce'})
+ const errors=[]
+ p.on('pageerror',e=>errors.push(e.message))
+ p.setDefaultTimeout(4000)
+ await p.setContent(page)
+ const load=data=>p.evaluate(x=>receive(x),data)
+ const active=selector=>p.evaluate(sel=>document.activeElement.matches(sel),selector)
+ await load({state:'waiting'})
+ assert.match(await p.innerText('.setup'),/선수단 HTML/)
+ assert.equal(await p.locator('.setup [data-ready=false]').count(),2)
+ await p.click('#checkSource')
+ assert.ok(await active('#returnSource'))
+ await p.keyboard.press('Escape')
+ assert.ok(await active('#checkSource'))
+ const v=snapshot(12),games=v.save.history.matches
+ games[1].sides[0].name='파리 생제르맹'
+ games[5].sides[0].name='파리 FC'
+ await load(v)
+ const stats=await p.innerText('#sheet')
+ await p.fill('#matchQuery','파 리')
+ assert.equal(await p.locator('.game:visible').count(),2)
+ assert.equal(await p.innerText('#sheet'),stats)
+ await p.evaluate(()=>document.getElementById('matchQuery').setSelectionRange(1,2,'backward'))
+ await load(v)
+ assert.deepEqual(await p.locator('#matchQuery').evaluate(q=>[q===document.activeElement,q.selectionStart,q.selectionEnd,q.selectionDirection]),[true,1,2,'backward'])
+ await p.keyboard.press('Enter')
+ assert.match(await p.innerText('.scores'),/파리 생제르맹/)
+ assert.ok(await active('.game[aria-pressed=true]'))
+ await p.keyboard.press('ArrowDown')
+ assert.match(await p.innerText('.scores'),/파리 FC/)
+ await p.fill('#matchQuery','2024-11-01')
+ assert.equal(await p.locator('.game:visible').count(),1)
+ await p.fill('#matchQuery','없는 구단')
+ await p.click('#clearMatch')
+ assert.ok(await active('#matchQuery'))
+ assert.equal(await p.locator('.game:visible').count(),12)
+ const board=await p.locator('.board').elementHandle()
+ await p.locator('#detail').evaluate(panel=>panel.scrollTop=panel.scrollHeight)
+ await p.press('[data-detail=numbers]','ArrowRight')
+ assert.ok(await active('[data-detail=duel]'))
+ await p.keyboard.press('Enter')
+ assert.ok(await board.evaluate(e=>e.isConnected))
+ assert.ok(await p.evaluate(()=>$('sheet').getBoundingClientRect().top>=document.querySelector('#detail .tabs').getBoundingClientRect().bottom-1))
+ assert.ok(await p.locator('.meter strong').evaluateAll(els=>els.every(el=>el.clientHeight<30)))
+ await p.press('[data-page=match]','ArrowRight')
+ await p.keyboard.press('Enter')
+ assert.ok(await p.isHidden('#sn-venue'))
+ await p.click('#sn-filters')
+ await p.selectOption('#sn-venue','0')
+ assert.equal(await p.getAttribute('#sn-filters','aria-expanded'),'true')
+ assert.match(await p.innerText('#sn-filters'),/1/)
+ for(const width of [320,390,760,940,941,1280]){
+  await p.setViewportSize({width,height:740})
+  assert.ok(await p.locator('.sn-compare [data-mode]').evaluateAll(bs=>bs.length>=7&&bs.every(b=>b.clientWidth>=b.scrollWidth)),`season comparison labels at ${width}`)
+  assert.ok(await p.evaluate(()=>$('page').scrollWidth<=$('page').clientWidth),`season layout at ${width}`)
+ }
+ await p.setViewportSize({width:390,height:800})
+ await p.click('[data-page=players]')
+ await p.fill('#query','Player')
+ await p.keyboard.press('ArrowDown')
+ await p.keyboard.press('End')
+ assert.ok(await active('[data-profile="uid-2"]'))
+ await p.keyboard.press('Enter')
+ assert.ok(await active('#profileName'))
+ assert.match(await p.innerText('#profileName'),/Player B/)
+ assert.ok(await p.isHidden('#matchday'))
+ await p.click('#backList')
+ assert.ok(await active('[data-profile="uid-2"]'))
+ await p.click('#moreColumns')
+ assert.ok(await p.locator('tr[aria-selected=true] td:first-child').evaluate(td=>td.getBoundingClientRect().left>=0&&td.closest('#table').scrollLeft>0))
+ await p.click('button[data-select=uid-2]')
+ assert.ok(await p.isVisible('#matchday'))
+ await p.keyboard.press('ArrowLeft')
+ assert.ok(await active('[data-edition=paper]'))
+ await p.keyboard.press('Escape')
+ await p.fill('#query','xx-no-result')
+ await p.click('#resetPlayers')
+ assert.ok(await active('#query'))
+ assert.equal(await p.innerText('#count'),'3')
+ await p.click('[data-page=live]')
+ assert.ok(await p.isVisible('#liveWaiting'))
+ await load({state:'waiting',observed:{home:'Home',away:'Away',score:[0,0]}})
+ assert.ok(await p.isHidden('#liveWaiting'))
+ assert.ok(await p.isVisible('#noChanges'))
+ await load({...v,static:true})
+ assert.equal(await p.locator('#mainnav button:visible').count(),4)
+ assert.ok(await p.isHidden('[data-page=world]'))
+ assert.deepEqual(errors,[])
+})
+
+test('Ghost replay, verified duos and striker profiles share only the selected snapshot',async t=>{
+ const browser=await chromium.launch({executablePath:process.env.QA_BROWSER||undefined})
+ t.after(()=>browser.close())
+ const p=await browser.newPage({viewport:{width:1152,height:805},offline:true,reducedMotion:'reduce'})
+ const errors=[]
+ p.on('pageerror',e=>errors.push(e.message))
+ p.setDefaultTimeout(7500)
+ await p.setContent(page)
+ const v=snapshot(2),{traits}=require('../web/records.js')
+ v.save.management={as_of:'2024-11-01'}
+ for(const [i,a] of v.save.players.entries()){
+  a.identity={relation:'first_team'}
+  a.birth_year=i===0?1996:2006
+  a.birth_day=150
+  a.profile={positions:{ST:20},attributes:Object.fromEntries(traits.map(([k],j)=>[k,10+(i===2?1-j%2:j%2)]))}
+ }
+ for(const [i,f] of v.save.history.matches.entries()){
+  f.us=0;f.id=i+1;f.date=i?'2023-11-01':'2024-11-01'
+  f.competition='English Premier League';f.competition_uid=11
+  f.sides=[{id:1,name:'Our team',score:i?0:2,shots:8},{id:2,name:'Visitors',score:0,shots:3}]
+  f.goals=i?[]:[10,20].map(minute=>({side:0,minute,kind:0,scorer:'Player C',scorer_uid:3,path:{assist_uid:1}}))
+  if(!i){f.lineup[0].assists=2;f.lineup[2].goals=2}
+ }
+ await p.evaluate(x=>receive(x),v)
+ await p.click('#rc-ghost')
+ assert.equal(await p.textContent('.rc-lane strong'),'2–0')
+ await p.click('.rc-toggle')
+ assert.equal(await p.textContent('.rc-lane strong'),'0–0')
+ await p.click('.rc-toggle')
+ assert.equal(await p.textContent('.rc-lane strong'),'1–0')
+ await p.evaluate(x=>receive(x),snapshot(1))
+ assert.equal(await p.textContent('.rc-lane strong'),'1–0')
+ await p.keyboard.press('Escape')
+ await p.waitForSelector('.rc-dialog',{state:'detached'})
+ assert.equal(await p.locator('#rc-ghost').count(),0)
+ await p.evaluate(x=>receive(x),v)
+ await p.click('[data-page="season"]')
+ assert.match(await p.textContent('.rc-season'),/승점 \+2/)
+ assert.equal(await p.locator('[data-wire]').count(),1)
+ await p.click('#rc-pair-0')
+ assert.equal(await p.textContent('.rc-board strong'),'1–0')
+ await p.click('.rc-toggle')
+ assert.equal(await p.textContent('.rc-board strong'),'2–0')
+ await p.click('.rc-close')
+ await p.selectOption('#sn-venue','1')
+ assert.equal(await p.locator('.rc-duos').count(),0)
+ await p.click('[data-page="players"]')
+ await p.click('#rc-styles')
+ assert.equal(await p.locator('.rc-attr').count(),14)
+ await p.keyboard.press('Escape')
+ await p.evaluate(x=>receive({...x,static:true}),v)
+ assert.equal(await p.isVisible('#rc-styles'),false)
+ await p.click('[data-page="season"]')
+ assert.equal(await p.locator('.rc-duos').count(),0)
+ assert.deepEqual(errors,[])
+})
+
+test('Cobham keeps the planted foot fixed, exchanges positions and completes two minutes of passes',()=>{
+ const {travel,create}=require('../web/world-training.js')
+ let last
+ for(let i=1;i<240;i++){
+  const p=travel([932,517],[661,669],i/240,true,70)
+  const side=p.feet.findIndex(f=>f.down)
+  const f=p.feet[side],x=p.x+p.face*f.x*p.h/60,y=p.y+f.y*p.h/60
+  if(last?.side===side)assert.ok(Math.hypot(x-last.x,y-last.y)<1e-6)
+  last={x,y,side}
+ }
+ const sample=create({count:8,seed:235,keeper:true})
+ const owners=[],seen=new Set()
+ let prev
+ const wings=new Set()
+ for(let tick=0;tick<3600;tick++){
+  const frame=sample(tick/30)
+  const {owner,players,ball}=frame
+  if(owner!=null&&owners.at(-1)!==owner)owners.push(owner)
+  if(Math.abs(players[1].y-players[2].y)>100)wings.add(Math.sign(players[1].y-players[2].y))
+  assert.ok(players.filter(p=>p.mode==='kick').length<=1)
+  if(prev){
+   assert.ok(Math.hypot(...ball.map((v,i)=>v-prev.ball[i]))<24)
+   for(const [i,p] of players.entries()){
+    assert.ok(Math.hypot(p.x-prev.players[i].x,p.y-prev.players[i].y)<9)
+   }
+  }
+  prev=frame
+ }
+ assert.equal(wings.size,2)
+ assert.equal(new Set(owners).size,8)
+ for(let k=0;k<=owners.length-13;k++){
+  const key=owners.slice(k,k+13).join(',')
+  assert.ok(!seen.has(key),key)
+  seen.add(key)
+ }
+ assert.deepEqual(sample(1.5),create({count:8,seed:235,keeper:true})(1.5))
+})
+
+test('Cobham corner kick reaches the keeper, knocks over one cone and resumes after the coach clears',()=>{
+ const {create,sole}=require('../web/world-training.js')
+ const sample=create({count:8,seed:1,corner:true,keeper:true})
+ assert.equal(sample(1.5).players[0].mode,'signal')
+ assert.deepEqual(sample(3).ball,sole(sample(3).players[0]))
+ assert.equal(sample(4.62).owner,'keeper')
+ assert.equal(sample(12.5).anecdote,false)
+ assert.equal(sample(13).anecdote,true)
+ assert.equal(sample(13).prop.tilt,1)
+ assert.equal(sample(17).prop.tilt,1)
+ assert.equal(sample(18).coach.bend,1)
+ assert.equal(sample(19).prop.tilt,0)
+ assert.equal(sample(24).owner,null)
+ assert.equal(sample(24.5).owner,1)
+ let prev
+ for(let tick=0;tick<3600;tick++){
+  const t=tick/30,f=sample(t)
+  if(t>17&&t<21.5)assert.ok(!f.players.some(p=>p.mode==='kick'))
+  if(t>19)assert.equal(f.prop.tilt,0)
+  if(prev)assert.ok(Math.hypot(...f.ball.map((v,i)=>v-prev[i]))<32)
+  prev=f.ball
+ }
+ assert.equal(create({count:3,corner:true})(4.62).prop.target,true)
+ assert.equal(create({count:0})(1).ball,undefined)
+ assert.equal(create({count:1,corner:true})(1).owner,0)
+ assert.equal(create({count:4,rest:true})(1).ball,undefined)
+ const loose={ball:[750,642,5],velocity:[-65,20,0]}
+ const collect=create({count:3,seed:1,loose})
+ assert.deepEqual(collect(0).ball,loose.ball)
+ assert.deepEqual(collect(.9).ball,collect(1.1).ball)
+ assert.notEqual(collect(1.7).owner,null)
+})
+
+test('Cobham chooses the dated session before the preview and ranks players by the actual role',()=>{
+ const {schedule,fit,lineup}=require('../web/world-drills.js')
+ const days=[
+  [11,11,11],[12,10,11],[11,10,11],[10,11,12],[6,11,12],[208,11,302],[203,200,208],
+  [203,103,11],[200,6,11],[209,0,11],[13,302,11],[302,14,11],[212,213,11],[200,12,105],[]
+ ]
+ assert.deepEqual(days.map(d=>schedule(d)),['rest','travel','recovery','travel','sprint','corner','finish',
+  'press','wide','pass','warmup','warmup','press','wide','warmup'])
+ assert.equal(schedule([208],true),'warmup')
+ assert.equal(fit('wide',2),'pass')
+ assert.equal(fit('finish',0),'warmup')
+ const players=['MC','ST','WBR','AML'].map((k,i)=>({uid:i,profile:{positions:{[k]:20}}}))
+ assert.deepEqual(lineup('wide',players).map(p=>p.uid),[3,2,1,0])
+ assert.deepEqual(lineup('finish',players).map(p=>p.uid),[1,0,3,2])
+ assert.deepEqual(players.map(p=>p.uid),[0,1,2,3])
+})
+
+test('Strikers rotate, overlap runs lead to headers or cutbacks, and defenders change roles after a steal',()=>{
+ const {create,periods}=require('../web/world-drills.js')
+ const {sole}=require('../web/world-training.js')
+ for(const drill of ['finish','wide','press']){
+  const sample=create({drill,seed:0,count:6,keeper:true})
+  const shots=new Set(),scored=new Set(),patterns=new Set()
+  for(let i=0;i<6;i++){
+   const start=i*periods[drill]
+   const f=sample(start+.1)
+   patterns.add(f.variant)
+   if(drill==='press'){
+    const steal=sample(start+f.win+.01)
+    assert.equal(steal.owner,f.interceptor)
+    assert.equal(steal.story.id,f.interceptor)
+    const ready=sample(start+periods.press-.08)
+    assert.equal(ready.players[f.loser].x,f.players[f.interceptor].x)
+    assert.equal(ready.players[f.interceptor].x,f.players[f.loser].x)
+    assert.equal(ready.owner,0)
+    continue
+   }
+   const contact=sample(start+f.shotAt+1e-7)
+   shots.add(f.shooter)
+   const shooter=contact.players[f.shooter]
+   if(drill==='wide'&&f.variant===0){
+    assert.ok(shooter.lift>50&&contact.ball[2]>170&&shooter.head>.95)
+   }else{
+    assert.equal(shooter.mode,'kick')
+    assert.ok(Math.hypot(...sole(shooter).map((v,i)=>v-contact.ball[i]))<.01)
+   }
+   const save=sample(start+f.impact+.02)
+   scored.add(!!save.scored)
+   if(save.scored)assert.ok(save.net&&save.ball[0]>1500)
+   else assert.equal(save.owner,'keeper')
+   if(drill==='wide'){
+    const fullback=sample(start+2.6).players[1-i%2]
+    assert.ok(fullback.x>760&&fullback.y>760)
+   }
+  }
+  assert.equal(patterns.size,3)
+  if(drill==='finish')assert.equal(shots.size,3)
+  if(drill!=='press'){
+   assert.equal(scored.size,2)
+   const solo=create({drill,count:3,seed:0,keeper:false})(4)
+   assert.equal(solo.target,true)
+   assert.equal(solo.keeper,null)
+  }
+ }
+})
+
+test('Cobham motion stays continuous through substitutions, short rosters and quiet days',()=>{
+ const {create,capacity,minimum,periods}=require('../web/world-drills.js')
+ for(const drill of Object.keys(periods))for(const count of new Set([capacity[drill],minimum[drill]])){
+  const sample=create({drill,seed:538,count,keeper:true})
+  let prev=sample(0)
+  for(let tick=1;tick<=3600;tick++){
+   const f=sample(tick/30)
+   assert.equal(f.players.length,count)
+   for(const [i,p] of f.players.entries()){
+    const last=prev.players[i]
+    assert.ok(Math.hypot(p.x-last.x,p.y-last.y)<12,drill+' step '+tick)
+    for(let j=0;j<i;j++)assert.ok(Math.hypot(p.x-f.players[j].x,p.y-f.players[j].y)>65,drill+' crowd '+tick)
+    if(['travel','recovery','rest','warmup'].includes(drill))assert.ok(!['kick','run'].includes(p.mode))
+   }
+   if(['finish','wide','press'].includes(drill)){
+    assert.ok(Math.hypot(...f.ball.map((v,i)=>v-prev.ball[i]))<33,drill+' ball '+tick)
+    assert.ok(f.players.filter(p=>p.mode==='kick').length<=1)
+   }else assert.equal(f.ball,undefined)
+   prev=f
+  }
+  assert.deepEqual(sample(600),create({drill,seed:538,count,keeper:true})(600))
+ }
+ const recovery=create({drill:'recovery',count:6})(9)
+ assert.ok(recovery.players.some(p=>p.drink)&&recovery.players.some(p=>p.quad))
+ assert.equal(create({drill:'rest',count:0})(7).sprinkler,true)
+ const travel=create({drill:'travel',count:4})
+ assert.deepEqual(travel(19).cases,travel(56).cases)
+})
+
+test('Bridge has one crossing per passenger, safe spacing and a clear door in both directions',()=>{
+ const {create}=require('../web/world-bridge.js')
+ for(const away of [false,true])for(const count of [1,16]){
+  const {sample,finish,leave}=create({away,count,seed:472})
+  const entries=Array(count).fill(0),exits=Array(count).fill(0)
+  let last=sample(0)
+  assert.equal(last.bus.door,0)
+  for(let i=1;i<=120*30;i++){
+   const frame=sample(i/30)
+   let ahead
+   frame.players.forEach((p,j)=>{
+    const prev=last.players[j]
+    if(p&&!prev)entries[j]++
+    if(!p&&prev)exits[j]++
+    if(!p)return
+    if(p.step)assert.equal(frame.bus.door,1)
+    if(ahead)assert.ok((ahead.distance-p.distance)*(away?-1:1)>=72)
+    if(prev)assert.ok(Math.hypot(p.x-prev.x,p.y-prev.y)<6)
+    if(prev&&j>0)assert.ok((p.distance-prev.distance)*(away?-1:1)>=0)
+    ahead=p
+   })
+   last=frame
+  }
+  assert.deepEqual(entries,Array(count).fill(1))
+  assert.deepEqual(exits,entries)
+  assert.ok(finish<90)
+  assert.ok(last.finished)
+  if(away){
+   assert.ok(leave>finish)
+   assert.equal(sample(leave).bus.door,0)
+   assert.equal(last.bus,null)
+  }else assert.equal(last.bus.door,0)
+  assert.notDeepEqual(sample(finish+31).extras,sample(finish+32).extras)
+  assert.ok(sample(600).players.every(p=>!p))
+ }
+})
+
+test('A child raises a scarf, the player doubles back and a second shutter follows the signal',()=>{
+ const {create}=require('../web/world-bridge.js')
+ const {photo,sample}=create({count:8,rain:true,seed:77})
+ const at=t=>sample(photo+t)
+ assert.ok(sample(2.81).pub.reach>0)
+ assert.equal(sample(2.81).extras[0].wave,0)
+ assert.ok(sample(4.43).extras[0].wave>0)
+ assert.ok(at(-2.08).child.scarf>.95)
+ assert.ok(at(-1.5).players[0].x>at(0).players[0].x+60)
+ assert.ok(at(0).parent.umbrella>.9)
+ assert.ok(at(1.55).players[0].bend>.8)
+ assert.equal(at(1).story,false)
+ for(const moment of [1.55,4.11]){
+  assert.ok(at(moment).press.flash>.98)
+  assert.equal(at(moment).press.camera,1)
+ }
+ assert.equal(at(2.8).press.signal,1)
+ assert.ok(at(2.8).story)
+ assert.equal(at(2.8).press.flash,0)
+ assert.equal(at(1).players[2].distance,at(4).players[2].distance)
+ assert.ok(at(1).players[2].step)
+ assert.equal(at(1).players[3],null)
+ assert.ok(at(8).child.phone>.9)
+ assert.ok(at(8).parent.bend>.45)
+ assert.equal(at(14).story,false)
+ assert.equal(at(81).press.flash,0)
+ assert.deepEqual(at(4),at(4))
+ const unknown=create({count:0}).sample(12)
+ assert.equal(unknown.bus,null)
+ assert.equal(unknown.press.flash,undefined)
+})
+
+async function openWorld(t,data){
+ const browser=await chromium.launch({executablePath:process.env.QA_BROWSER||undefined})
+ t.after(()=>browser.close())
+ const p=await browser.newPage({viewport:{width:1152,height:805},offline:true,reducedMotion:'reduce'})
+ const errors=[]
+ p.on('pageerror',e=>errors.push(e.message))
+ p.setDefaultTimeout(9000)
+ await p.setContent(page)
+ const art={fans:[{role:'fan',handle:'test_fan',name:'팬'},{role:'press',handle:'press',name:'기자'}]}
+ for(const key of ['cobham','bridge','bus']){
+  art[key]=readFileSync(join(__dirname,'..','web','world-'+key+'.webp')).toString('base64')
+ }
+ await p.evaluate(({data,art})=>{
+  window.worldRequests=[]
+  window.chrome.webview={postMessage(q){
+   window.worldRequests.push(q)
+   if(q==='world-art')receive({world:art})
+  }}
+  receive(data)
+ },{data,art})
+ await p.click('[data-page=world]')
+ await p.waitForSelector('.cw-panel')
+ return {p,errors}
+}
+
+test('Bridge remembers the same visit and dialogue across tabs, refreshed lineups and opposite fixtures',async t=>{
+ const v=snapshot(2)
+ v.save.management={as_of:'2024-11-01'}
+ const home=v.save.history.matches[0]
+ home.lineup.push({...home.lineup[0]})
+ const {p,errors}=await openWorld(t,v)
+ const player='.cw-talk[aria-label*="가나다"]'
+ const position=()=>p.getAttribute(player,'style')
+ const label=()=>p.textContent('.cw-activity')
+ assert.equal(await p.locator(player).count(),1)
+ assert.match(await label(),/선수단 도착/)
+ await p.click('.cw-marks')
+ await p.click('.cw-motion')
+ await p.waitForSelector('.cw-talk.cw-story[aria-label*="기자"]',{state:'attached'})
+ await p.click('.cw-motion')
+ await p.click('.cw-talk[aria-label*="기자"]')
+ const line=await p.textContent('.cw-line')
+ assert.match(line,/첫 장/)
+ const before=await position()
+ home.lineup.reverse()
+ await p.evaluate(x=>receive(x),v)
+ assert.equal(await position(),before)
+ assert.equal(await p.textContent('.cw-line'),line)
+ await p.click('.cw-preview')
+ assert.match(await label(),/원정 출발/)
+ assert.equal(await p.textContent('.cw-date'),'2024.10.31')
+ await p.click('.cw-preview')
+ await p.click('[data-page=players]')
+ await p.click('[data-page=world]')
+ assert.equal(await position(),before)
+ assert.equal(await p.textContent('.cw-line'),line)
+ v.save.source='another-career.fm'
+ await p.evaluate(x=>receive(x),v)
+ assert.notEqual(await p.textContent('.cw-line'),line)
+ assert.deepEqual(errors,[])
+})
+
+test('Companion World picks a healthy specialist for 302 and keeps previews separate from the schedule',async t=>{
+ const v=snapshot(1)
+ v.save.management={as_of:'2024-11-02',training:{weeks:[{start:'2024-11-02',sessions:[[302,11,105],[10,11,11]]}]}}
+ v.save.players[0].management={training:{focus_hint:'코너킥'},medical:{recovery_hint:{type_name_hint:'발목'}}}
+ v.save.players[2].management={training:{focus_hint:'코너킥'}}
+ const {p,errors}=await openWorld(t,v)
+ assert.equal(await p.textContent('.cw-who h3'),'Player C')
+ assert.match(await p.textContent('.cw-role'),/코너킥 키커/)
+ assert.match(await p.textContent('.cw-activity'),/코너킥 공격/)
+ await p.selectOption('.cw-drills select','pass')
+ assert.match(await p.textContent('.cw-activity'),/패스 미리보기/)
+ await p.selectOption('.cw-drills select','')
+ assert.match(await p.textContent('.cw-activity'),/코너킥 공격/)
+ await p.selectOption('.cw-drills select','pass')
+ v.save.management.as_of='2024-11-03'
+ await p.evaluate(x=>receive(x),v)
+ assert.equal(await p.inputValue('.cw-drills select'),'')
+ assert.match(await p.textContent('.cw-activity'),/회복/)
+ assert.deepEqual(errors,[])
+})
+
+test('Cobham drill selector follows training changes without overwriting the saved day',async t=>{
+ const v=snapshot(1)
+ const sessions=[[209,208,11],[100,200,6],[203,103,11],[12,10,11],[11,11,11],[10,11,11]]
+ v.save.management={as_of:'2024-11-02',training:{weeks:[{start:'2024-11-02',sessions}]}}
+ v.save.players.push(...['ST','MC','AMR','DR','GK'].map((position,i)=>({
+  name:'Extra '+position,uid:20+i,team_id:1,position
+ })))
+ const {p,errors}=await openWorld(t,v)
+ const select='.cw-drills select'
+ const label=()=>p.textContent('.cw-drills option:checked')
+ assert.match(await label(),/일정 · 마무리 시도/)
+ assert.equal(await p.textContent('.cw-who h3'),'Extra ST')
+ for(const name of ['press','sprint','corner','recovery','travel','rest','wide']){
+  await p.selectOption(select,name)
+  assert.match(await p.textContent('.cw-activity'),/미리보기/)
+  assert.equal(await p.textContent('.cw-date'),'2024.11.02')
+  if(name==='rest'){
+   assert.equal(await p.locator('.cw-talk').count(),1)
+   assert.equal(await p.textContent('.cw-who h3'),'잔디 관리사')
+  }
+ }
+ await p.evaluate(x=>receive(x),v)
+ assert.equal(await p.inputValue(select),'wide')
+ await p.selectOption(select,'')
+ assert.match(await p.textContent('.cw-activity'),/기회 창출 · 마무리 시도/)
+ for(const [i,name] of ['측면 공격','압박 수비','이동 준비','휴식','회복'].entries()){
+  v.save.management.as_of='2024-11-0'+(3+i)
+  await p.evaluate(x=>receive(x),v)
+  assert.equal(await label(),'일정 · '+name)
+  if(!i)assert.equal(await p.textContent('.cw-who h3'),'Extra AMR')
+ }
+ assert.deepEqual(errors,[])
+})
+
+test('Companion World follows the save, keeps manual scenes for one date and pauses off screen',async t=>{
+ const v=snapshot(2)
+ v.save.management={as_of:'2024-11-01',training:{weeks:[{start:'2024-11-01',sessions:[[11,11,11],[6,11,11],[11,14,11]]}]}}
+ const {p,errors}=await openWorld(t,v)
+ const label=()=>p.textContent('.cw-activity')
+ const active=()=>p.textContent('.cw-place[aria-pressed=true]')
+ assert.match(await active(),/스탬퍼드/)
+ assert.match(await label(),/Local vs Visitors/)
+ assert.equal(await p.locator('.cw-talk[aria-label*="Player B"]').count(),0)
+ assert.equal(await p.locator('.cw-talk[aria-label*="Former player"]').count(),1)
+ assert.equal(await p.locator('.cw-panel.cw-paused').count(),1)
+ await p.click('.cw-talk[aria-label*="test_fan"]')
+ assert.match(await p.textContent('.cw-role'),/SNS 팬/)
+ await p.click('.cw-next')
+ assert.match(await p.textContent('.cw-role'),/기자/)
+ await p.click('.cw-marks')
+ assert.equal(await p.locator('.cw-speech:visible').count(),0)
+ await p.click('.cw-talk[aria-label*="test_fan"]')
+ assert.match(await p.textContent('.cw-role'),/SNS 팬/)
+ await p.click('.cw-marks')
+ await p.locator('.cw-place').first().click()
+ await p.evaluate(x=>receive(x),v)
+ assert.match(await active(),/코밤/)
+ assert.equal(await p.getAttribute('.cw-follow','aria-pressed'),'false')
+ await p.click('.cw-follow')
+ assert.match(await active(),/스탬퍼드/)
+ v.save.management.as_of='2024-11-02'
+ await p.evaluate(x=>receive(x),v)
+ assert.match(await active(),/코밤/)
+ await p.locator('.cw-place').nth(1).click()
+ assert.equal(await p.textContent('.cw-date'),'2024.11.01')
+ assert.match(await label(),/최근 경기/)
+ v.save.management.as_of='2024-11-03'
+ await p.evaluate(x=>receive(x),v)
+ assert.equal(await p.getAttribute('.cw-follow','aria-pressed'),'true')
+ assert.equal(await p.textContent('.cw-date'),'2024.11.03')
+ assert.match(await label(),/상대 미확인/)
+ assert.doesNotMatch(await label(),/Visitors/)
+ assert.doesNotMatch(await label(),/선수단 도착|원정 출발/)
+ assert.equal(await p.locator('.cw-talk[aria-label*="출전 명단"]').count(),0)
+ await p.locator('.cw-place').first().click()
+ await p.evaluate(()=>{window.worldActor=document.querySelector('.cw-talk')})
+ const position=()=>p.evaluate(()=>window.worldActor.style.transform)
+ const before=await position()
+ await p.click('.cw-motion')
+ await p.waitForFunction(old=>window.worldActor.style.transform!==old,before)
+ await p.click('.cw-motion')
+ const frozen=await position()
+ await p.waitForTimeout(150)
+ assert.equal(await position(),frozen)
+ await p.click('.cw-motion')
+ await p.click('[data-page=players]')
+ const detached=await position()
+ await p.waitForTimeout(150)
+ assert.equal(await position(),detached)
+ await p.click('[data-page=world]')
+ assert.equal(await p.evaluate(()=>window.worldRequests.filter(q=>q==='world-art').length),1)
+ assert.deepEqual(errors,[])
+})
+
+test('Companion World uses only matched local cutouts and restores sprites on pack changes',async t=>{
+ const v=snapshot(1)
+ v.save.management={as_of:'2024-12-02'}
+ v.save.players[0].management={condition_pct:94,training:{focus_hint:'코너킥'}}
+ v.save.players[1].management={medical:{recovery_hint:{type_name_hint:'발목'}}}
+ v.save.players[2].identity={relation:'loan_out_candidate'}
+ const {p,errors}=await openWorld(t,v)
+ assert.equal(await p.textContent('.cw-who h3'),'가나다')
+ assert.match(await p.textContent('.cw-role'),/코너킥.*94%/)
+ assert.equal(await p.locator('.cw-talk[aria-label*="발목"]').count(),1)
+ assert.equal(await p.locator('.cw-talk[aria-label*="Player C"]').count(),0)
+ assert.equal(await p.isVisible('.cw-snow'),true)
+ const portrait=()=>p.evaluate(()=>document.querySelector('.cw-face canvas').toDataURL())
+ const original=await portrait()
+ await p.evaluate(()=>{
+  const c=document.createElement('canvas')
+  c.width=c.height=96
+  const g=c.getContext('2d')
+  g.fillStyle='#cc7042';g.fillRect(20,5,56,86)
+  g.fillStyle='#eabe74';g.fillRect(20,5,56,20)
+  window.worldImage=c.toDataURL().split(',')[1]
+  receive({face_revision:1,faces:{1:{name:'가나다',cutout:window.worldImage}}})
+ })
+ await p.waitForFunction(old=>document.querySelector('.cw-face canvas').toDataURL()!==old,original)
+ await p.waitForFunction(()=>window.worldRequests.some(q=>q.portrait===1))
+ await p.evaluate(()=>receive({face_revision:1,portrait:1,data:window.worldImage}))
+ await p.waitForSelector('.cw-face fm-face img')
+ await p.evaluate(()=>receive({face_revision:2,faces:{1:{name:'Wrong name',cutout:window.worldImage}}}))
+ assert.equal(await portrait(),original)
+ assert.equal(await p.locator('.cw-face fm-face img').count(),0)
+ for(const [width,height] of [[760,540],[390,820]]){
+  await p.setViewportSize({width,height})
+  assert.equal(await p.evaluate(()=>['Width','Height'].every(k=>$('page')['scroll'+k]<=$('page')['client'+k])),true)
+ }
+ await p.evaluate(()=>receive({squad:null,save:null}))
+ assert.match(await p.textContent('.cw-activity'),/명단 대기/)
+ assert.deepEqual(errors,[])
+})
 
 function snapshot(n){
   const players=['가나다','Player B','Player C'].map((name,i)=>({name,uid:i+1,ca:100+i,pa:125,team_id:1}))
@@ -30,6 +671,444 @@ function snapshot(n){
   return {squad:{players:players.map(p=>({'이름':p.name,'나이':'19'}))},
     save:{players,history:{matches,team_id:1}}}
 }
+
+const photo='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+test('Social timeline refreshes from the native watcher and threads fan conversations',async t=>{
+  const browser=await chromium.launch({executablePath:process.env.QA_BROWSER||undefined})
+  t.after(()=>browser.close())
+  const p=await browser.newPage({viewport:{width:1280,height:800},offline:true})
+  const errors=[]
+  p.on('pageerror',e=>errors.push(e.message))
+  p.setDefaultTimeout(3500)
+  await p.setContent(page)
+  await p.evaluate(()=>{
+    window.chrome??={}
+    window.requests=[]
+    window.chrome.webview={postMessage:v=>window.requests.push(v)}
+  })
+  const load=v=>p.evaluate(v=>receive(v),v)
+  const data=snapshot(2)
+  data.save.imported_unix_ms=123
+  await load(data)
+  await load({face_revision:1,faces:{1:{name:'가나다',cutout:photo}}})
+  const el=s=>p.locator(s)
+  await el('[data-page=social]').click()
+  const calls=()=>p.evaluate(()=>window.requests.filter(x=>x.social))
+  assert.deepEqual(await calls(),[{id:1,social:'feed',revision:123}])
+  const fans=[{name:'수비 팬',handle:'defence',voice:'무실점을 좋아한다.'},
+    {name:'골잡이',handle:'goals',voice:'공격을 좋아한다.'}]
+  const event={key:'date-m',date:'2024-11-01',club:'팀 <B>',logo:99,
+    game:{opponent:'상대',home:false,competition:'컵',scored:3,conceded:1},
+    players:[{uid:1,name:'가나다',goals:2,assists:0}]}
+  const local={caption:'승리 <img src=x>',posts:[
+    {author:'defence',text:'혼잣말',reply:false,recall:{text:'전에 했던 말',date:'2024-10-01',subject:'시즌 첫 골'}},
+    {author:'defence',text:'구단 답글',reply:true}]}
+  const threads=[{event,local},{event:{...event,key:'date-a',game:null,transfer:'return'},local},
+    {event:{...event,key:'date-t',game:null,sessions:['수비'],recovery:1},local}]
+  const feed={threads,fans,model:'test',ready:true,jobs:{'date-m':null,'date-t':'요청 실패'}}
+  await load({social:{...feed,id:1}})
+  const like=el('[data-so-like]').first()
+  const post=await el('.so-post').first().elementHandle()
+  await like.press('Enter')
+  assert.equal(await like.getAttribute('aria-pressed'),'true')
+  assert.ok(await post.evaluate(e=>e.isConnected))
+  await el('.so-tabs [data-so-tab=rival]').press('Enter')
+  assert.ok(await el('.so-tabs [data-so-tab=rival]').evaluate(b=>b===document.activeElement))
+  await el('.so-tabs [data-so-tab=all]').press('Enter')
+  assert.match(await el('.so-rail').innerText(),/AI 반응 자동 생성/)
+  assert.match(await el('.so-stream').innerText(),/AI 반응 작성 중/)
+  assert.equal(await el('.so-error').innerText(),'요청 실패')
+  assert.equal(await el('.so-match strong').innerText(),'1 – 3')
+  assert.equal(await el('.so-media fm-face img').count(),3)
+  assert.equal(await el('#page img[src=x]').count(),0)
+  assert.equal(await el('.so-week h3').innerText(),'수비')
+  await el('[data-so-replies="date-m-base"]').click()
+  assert.equal(await el('.so-replies p').innerText(),'구단 답글')
+  await el('.so-replies [data-so-author]').click()
+  assert.match(await el('.so-bio').innerText(),/무실점/)
+  await el('.so-recall summary').first().click()
+  assert.match(await el('.so-recall').first().innerText(),/전에 했던 말/)
+  await el('[data-so-back]').click()
+  await el('[data-so-tab=moves]').click()
+  assert.equal(await el('.so-move b').innerText(),'WELCOME BACK')
+  assert.equal(await el('.so-match').count(),0)
+  await el('#so-event').selectOption('date-m')
+  assert.equal((await calls()).length,1)
+  await load({social:{updated:122}})
+  assert.equal((await calls()).length,1)
+  await load({social:{updated:123}})
+  assert.deepEqual((await calls())[1],{social:'feed',id:2,revision:123})
+  await load({social:{id:1,error:'stale'}})
+  assert.doesNotMatch(await el('#page').innerText(),/stale/)
+  threads[0].extra={caption:'후속 글',usage:[111,222],posts:[
+    {author:'defence',text:'한 골은 아쉽다'},
+    {author:'goals',text:'세 골이면 됐지!',parent:0},
+    {author:'defence',text:'그래도 무실점이 좋잖아',parent:1},
+    {author:'goals',text:'다음에는 네 골',reply:true},
+    {author:'defence',text:'실점도 줄이자',parent:3},
+    {author:'goals',text:'그건 동의',parent:4}]}
+  await load({social:{...feed,id:2}})
+  assert.match(await el('#page').innerText(),/후속 글/)
+  assert.equal(await el('[data-so-ai]').count(),0)
+  assert.equal(await el('#so-event').inputValue(),'date-m')
+  assert.deepEqual(await el('.so-dialogue .so-target span').allTextContents(),['@defence','@goals'])
+  await el('[data-so-replies="date-m-ai-p0"]').click()
+  assert.equal(await el('.so-dialogue').count(),0)
+  await el('[data-so-replies="date-m-ai"]').click()
+  await el('[data-so-replies="date-m-ai-p3"]').click()
+  assert.deepEqual(await el('.so-dialogue p').allTextContents(),['실점도 줄이자','그건 동의'])
+  await el('.so-dialogue [data-so-author=goals]').click()
+  assert.deepEqual(await el('.so-stream blockquote').allTextContents(),['한 골은 아쉽다','실점도 줄이자'])
+  assert.equal(await el('.so-stream .so-post').count(),3)
+  assert.equal(await el('.so-rail [data-so-author=goals] .so-count').innerText(),'3건')
+  await el('[data-so-back]').click()
+  assert.deepEqual((await calls()).map(x=>x.social),['feed','feed'])
+  await el('[data-so-replies="date-m-ai-p0"]').click()
+  await el('#so-event').selectOption('')
+  for(const width of [930,760,390,320]){
+    await p.setViewportSize({width,height:680})
+    assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth&&$('page').scrollWidth<=$('page').clientWidth+1),'overflow at '+width)
+  }
+  await load({static:true,...data})
+  assert.ok(await el('[data-page=social]').isHidden())
+  assert.deepEqual(errors,[])
+})
+
+test('SNS separates newsroom predictions, rivals, pressure and rumours from club announcements',async t=>{
+  const browser=await chromium.launch({executablePath:process.env.QA_BROWSER||undefined})
+  t.after(()=>browser.close())
+  const p=await browser.newPage({viewport:{width:1280,height:840},offline:true})
+  const errors=[]
+  p.on('pageerror',e=>errors.push(e.message))
+  p.setDefaultTimeout(4000)
+  await p.setContent(page)
+  const data=snapshot(2)
+  data.save.imported_unix_ms=500
+  const fans=['teamdesk','clubcolumn','marketdesk','rival','regular'].map((handle,i)=>({
+    name:'계정 '+i,handle,voice:'의견을 나눕니다.',role:i<3?'press':i===3?'rival':'fan'
+  }))
+  const xi=['GK','DCL','DC','DCR','MR','MCR','MCL','ML','AMC','STCL','STCR']
+  const players=xi.map((slot,i)=>({uid:i+1,name:'Player '+i}))
+  const threads=[
+    {kind:'lineup',kickoff:'2025-01-12',contest:6,slots:xi,alternative:{name:'다른 선수'}},
+    {kind:'rumour',games:6,starts:1},{kind:'manager',mood:'out',form:['L','D','L','W','L']}
+  ].map(story=>({event:{story,players,key:story.kind,date:'2025-01-10',club:'가상팀'},
+    local:{caption:'기자 의견',posts:[{author:'regular',text:'질문'},{author:'rival',text:'원정 팬 의견',parent:0}]}}))
+  await p.evaluate(({data,threads,fans})=>{
+    window.chrome??={}
+    window.chrome.webview={postMessage:()=>{}}
+    receive(data)
+    navigate('social')
+    receive({social:{id:1,ready:true,model:'test',threads,fans,budget:{limit:1000,rate:1800,used:992,blocked:true,held:1}}})
+  },{data,threads,fans})
+  const el=s=>p.locator(s)
+  assert.equal(await el('.so-field .so-spot').count(),11)
+  assert.deepEqual(await el('.so-field>div').nth(2).locator('.so-spot small').allTextContents(),['ML','MCL','MCR','MR'])
+  assert.match(await el('.so-contest').innerText(),/다른 선수/)
+  assert.match(await el('.so-rail').innerText(),/992 \/ 1,000원/)
+  assert.match(await el('.so-rail').innerText(),/AI 예산 보호 중/)
+  await el('[data-so-tab=club]').click()
+  assert.equal(await el('.so-post').count(),0)
+  await el('[data-so-tab=press]').click()
+  assert.equal(await el('.so-stream .so-press').count(),3)
+  await el('[data-so-tab=rival]').click()
+  assert.equal(await el('.so-stream .so-rival').count(),3)
+  await el('[data-so-tab=manager]').click()
+  assert.match(await el('.so-form').innerText(),/경질론 확산/)
+  await el('[data-so-tab=moves]').click()
+  assert.match(await el('.so-rumour').innerText(),/미확인/)
+  await el('.so-rail .so-directory').selectOption('teamdesk')
+  assert.match(await el('.so-bio').innerText(),/가상 기자/)
+  assert.equal(await el('.so-field').count(),1)
+  await el('[data-so-back]').click()
+  for(const width of [960,760,390,320]){
+    await p.setViewportSize({width,height:720})
+    assert.ok(await p.evaluate(()=>document.documentElement.scrollWidth<=innerWidth&&$('page').scrollWidth<=$('page').clientWidth+1),'overflow at '+width)
+  }
+  assert.deepEqual(errors,[])
+})
+
+test('Verified local stories follow the active match, appear once in SNS and never request generation',async t=>{
+  const browser=await chromium.launch({executablePath:process.env.QA_BROWSER||undefined})
+  t.after(()=>browser.close())
+  const p=await browser.newPage({viewport:{width:1280,height:850},offline:true})
+  p.setDefaultTimeout(5000)
+  const errors=[]
+  p.on('pageerror',e=>errors.push(e.message))
+  await p.setContent(page)
+  const data=snapshot(3)
+  data.save.imported_unix_ms=10
+  data.save.source='club 20241031.fm'
+  data.save.club_id=1
+  const match=data.save.history.matches[0]
+  const key=match.date+'-m-'+match.id+'-2-0-1'
+  const story={event:key,title:'어느 날의 약속',text:'교체로 다시 두 골',evidence:[1,0],lines:[
+    {date:'2024-10-31',handle:'deckchair',name:'소파 감독님',text:'조건을 걸었던 원문'},
+    {date:match.date,handle:'deckchair',name:'접이식 의자',text:'오늘부터 개명합니다.'}
+  ]}
+  data.terraces={stories:{0:story},echoes:{0:{...story,title:'30분 기시감'}},awards:{2024:story},alias:'접이식 의자'}
+  data.terraces.archive={branch:1,files:1,saves:1,since:'2024-10-31',games:3,extra:0,pending:false}
+  await p.evaluate(data=>{
+    window.chrome??={}
+    window.sent=[]
+    window.chrome.webview={postMessage:m=>window.sent.push(m)}
+    receive(data)
+  },data)
+  const el=s=>p.locator(s)
+  assert.match(await el('#detail .stand-note').innerText(),/어느 날의 약속/)
+  assert.match(await p.evaluate(()=>Stands.award(save,'2024')),/올해의 박제/)
+  assert.equal(await p.evaluate(()=>Stands.award(save,'2023')),'')
+  assert.match(await p.evaluate(()=>Stands.paper(games[0])),/올해의 박제/)
+  assert.match(await p.evaluate(()=>Stands.rematch({current:games[0],previous:games[1]})),/30분 기시감/)
+  assert.equal(await p.evaluate(()=>Stands.rematch({current:games[0],previous:games[2]})),'')
+  const thread={event:{key,date:match.date,club:'테스트 팀',logo:99,players:[],game:{opponent:'상대팀',home:true,scored:0,conceded:1,competition:'리그'}},
+    local:{caption:'경기 종료',posts:[]},extra:{caption:'분석',posts:[]}}
+  const social={threads:[thread],ready:true,fans:[{name:'소파 감독님',handle:'deckchair',voice:'전술에 관심'}]}
+  await el('[data-page=social]').click()
+  await p.evaluate(social=>receive({social:{...social,id:1}}),social)
+  assert.equal(await el('.so-moment').count(),1)
+  assert.match(await el('.so-original').innerText(),/조건을 걸었던 원문/)
+  assert.match(await el('.so-rail [data-so-author=deckchair]').innerText(),/접이식 의자/)
+  await el('#so-event').selectOption(key)
+  await el('#page').evaluate(node=>node.scrollTop=125)
+  data.save.imported_unix_ms++
+  data.save.source='club 20241101.fm'
+  Object.assign(data.terraces.archive,{files:2,saves:3,games:4,extra:1,recent:[['club 20241101.fm','2024-11-01'],['club 20241031.fm','2024-10-31']]})
+  await p.evaluate(({data,social})=>{receive(data);receive({social:{...social,id:2}})},{data,social})
+  assert.match(await el('.so-rail .so-archive').innerText(),/기억 이어짐[\s\S]*파일 2개 · 저장 3회 · 공식전 4경기[\s\S]*이전 저장본에서 1경기 추가/)
+  assert.equal(await el('#so-event').inputValue(),key)
+  assert.equal(await el('#page').evaluate(node=>node.scrollTop),125)
+  await el('.so-moment [data-so-author]').first().click()
+  assert.equal(await el('.so-moment').count(),1)
+  data.save.imported_unix_ms++
+  data.terraces={archive:{branch:2,files:1,saves:1,since:'2024-11-01',games:3,extra:0,pending:false,separate:true}}
+  await p.evaluate(({data,social})=>{receive(data);receive({social:{...social,id:3}})},{data,social})
+  assert.equal(await el('.so-moment').count(),0)
+  assert.match(await el('.so-rail .so-archive').innerText(),/별도 진행/)
+  assert.doesNotMatch(await el('.so-rail').innerText(),/접이식 의자/)
+  assert.equal(await el('#so-event').inputValue(),'')
+  assert.deepEqual(await p.evaluate(()=>sent.filter(m=>m.social).map(m=>m.social)),['feed','feed','feed'])
+  assert.deepEqual(errors,[])
+})
+
+test('Linked pack uses internal UID and name, reuses portraits, and cannot leak stale photos',async t=>{
+  const browser=await chromium.launch({executablePath:process.env.QA_BROWSER||undefined})
+  t.after(()=>browser.close())
+  const p=await browser.newPage({viewport:{width:900,height:640},offline:true})
+  const errors=[]
+  p.on('pageerror',e=>errors.push(e.message))
+  p.setDefaultTimeout(4000)
+  await p.setContent(page)
+  const load=v=>p.evaluate(v=>receive(v),v)
+  const el=s=>p.locator(s)
+  const data=snapshot(2)
+  data.save.players.push({name:'Future',uid:5,ca:130,pa:170,identity:{baseline:false,relation:'future_link_candidate'}})
+  await p.evaluate(()=>{
+    window.chrome??={}
+    window.requests=[]
+    window.chrome.webview={postMessage:v=>window.requests.push(v)}
+  })
+  await load(data)
+  await el('[data-page=players]').click()
+  assert.equal(await el('#count').textContent(),'3')
+  const faces={1:{name:'가나다',cutout:photo},2:{name:'Wrong',cutout:photo},5:{name:'Future',cutout:photo}}
+  await load({face_revision:1,faces})
+  assert.equal(await el('#table fm-face img').count(),1)
+  assert.equal(await el('[data-select="uid-2"] img').count(),0)
+  await el('#group').selectOption('faces')
+  assert.equal(await el('#count').textContent(),'2')
+  await el('tr[data-select="uid-5"] td').nth(1).click()
+  await p.waitForFunction(()=>window.requests.some(r=>r.portrait===5))
+  assert.match(await el('#player .bio').innerText(),/합류 예정 후보/)
+  await load({face_revision:1,portrait:5,data:photo})
+  await el('.bio img').waitFor()
+  await el('#profileName').click()
+  await el('#mdCard img').waitFor()
+  assert.equal(await el('.md-jersey').isVisible(),false)
+  assert.equal(await p.evaluate(()=>window.requests.filter(r=>r.portrait===5).length),1)
+  await el('#mdNext').click()
+  await p.waitForFunction(()=>window.requests.some(r=>r.portrait===1))
+  await load({face_revision:2,faces:{1:faces[1]}})
+  await load({face_revision:1,portrait:1,data:photo})
+  assert.equal(await el('#mdCard img').count(),0)
+  assert.ok(await el('.md-jersey').isVisible())
+  await el('#mdClose').click()
+  await el('[data-page=match]').click()
+  await el('[data-detail=lineup]').click()
+  assert.equal(await el('#sheet button[data-player] img').count(),1)
+  await load({face_revision:3,faces:{}})
+  assert.equal(await el('#sheet button[data-player] img').count(),0)
+  assert.deepEqual(errors,[])
+})
+
+test('Stadium, player scales and season chart work offline with keyboard and pointer',async t=>{
+ const browser=await chromium.launch({executablePath:process.env.QA_BROWSER||undefined})
+ t.after(()=>browser.close())
+ const p=await browser.newPage({viewport:{width:1280,height:810},offline:true,reducedMotion:'reduce'})
+ const errors=[]
+ p.on('pageerror',e=>errors.push(e.message))
+ p.setDefaultTimeout(4500)
+ await p.setContent(page)
+ const data=snapshot(4)
+ data.save.players[0].pa=null
+ const games=data.save.history.matches
+ games[0].competition='Cup'
+ games[1].goals.unshift({side:0,scorer:'Player A',minute:5})
+ games[3].sides[0].name='Old <img src=x>'
+ await p.evaluate(v=>receive({static:true,...v}),data)
+ const el=s=>p.locator(s)
+ const width=await el('.board').evaluate(async e=>{
+  const style=getComputedStyle(e,'::before')
+  const img=new Image()
+  img.src=style.backgroundImage.match(/data:image\/jpeg;base64,[\w+/=]+/)[0]
+  await img.decode()
+  return [img.naturalWidth,style.animationName]
+ })
+ assert.ok(width[0]>1000)
+ assert.equal(width[1],'none')
+ await t.test('Blue follows our team without moving the home score',async()=>{
+  const colors=(selector,property='color')=>el(selector).evaluateAll((nodes,key)=>nodes.map(n=>getComputedStyle(n)[key]),property)
+  const backdrop=()=>el('.board').evaluate(e=>getComputedStyle(e,'::before').transform)
+  assert.equal(await backdrop(),'none')
+  assert.deepEqual(await colors('.board .kit'),[blue,red])
+  await el('.game').nth(1).click()
+  assert.equal(await backdrop(),'matrix(-1, 0, 0, 1, 0, 0)')
+  assert.deepEqual(await el('.club h2').allInnerTexts(),['Visitors','Local'])
+  assert.deepEqual(await colors('.board .kit'),[red,blue])
+  assert.deepEqual(await colors('.scorers svg'),[red,blue])
+  await el('[data-detail=duel]').click()
+  const meterColors=()=>colors('.vs + .meter i','backgroundColor')
+  assert.deepEqual(await meterColors(),[red,blue])
+  await el('.game').first().click()
+  assert.equal(await backdrop(),'none')
+  assert.deepEqual(await meterColors(),[blue,red])
+ })
+ await el('[data-page=players]').click()
+ assert.equal(await el('tr[data-select=uid-1] .pa').count(),0)
+ assert.equal(await el('tr[data-select=uid-1] .ca').evaluate(e=>e.style.getPropertyValue('--filled')),'50%')
+ assert.equal(await el('tr[data-select=uid-2] .pa').evaluate(e=>e.style.getPropertyValue('--filled')),'62.5%')
+ assert.ok(await el('.bio .kit').isVisible())
+ await el('[data-page=season]').click()
+ await el('#sn-league').selectOption('League')
+ const chart=el('#sn-plot')
+ const point=el('.sn-point')
+ assert.equal(await chart.getAttribute('aria-valuemax'),'3')
+ assert.match(await point.innerText(),/3경기 · 4골/)
+ await chart.press('Home')
+ assert.match(await point.innerText(),/Old <img src=x> 0 – 1 Local/)
+ assert.equal(await point.locator('img').count(),0)
+ assert.match(await chart.getAttribute('aria-valuetext'),/1경기 · 1골/)
+ await chart.press('ArrowRight')
+ assert.match(await point.innerText(),/2경기 · 3골/)
+ await chart.press('End')
+ assert.match(await point.innerText(),/3경기 · 4골/)
+ const box=await chart.boundingBox()
+ await p.mouse.move(box.x+box.width/3,box.y+box.height/2)
+ assert.equal(await chart.getAttribute('aria-valuenow'),'1')
+ await el('#sn-league').selectOption('Cup')
+ assert.equal(await chart.count(),0)
+ assert.match(await point.innerText(),/1경기 · 0골/)
+ assert.deepEqual(errors,[])
+})
+
+test('A save refresh replaces the open squad without another HTML export',async t=>{
+  const browser=await chromium.launch({executablePath:process.env.QA_BROWSER||undefined})
+  t.after(()=>browser.close())
+  const p=await browser.newPage({viewport:{width:900,height:640},offline:true})
+  const errors=[]
+  p.on('pageerror',e=>errors.push(e.message))
+  p.setDefaultTimeout(4000)
+  await p.setContent(page)
+  const load=v=>p.evaluate(v=>receive(v),v)
+  const el=s=>p.locator(s)
+  const data=snapshot(2)
+  data.save.club_id=1
+  await load(data)
+  await el('[data-page=players]').click()
+  assert.equal(await el('#count').textContent(),'3')
+  data.squad.save_uids=[1,2,3,9]
+  data.squad.players.push({'이름':'New signing','나이':'17','포지션':'DC'})
+  data.save.players.push({name:'New signing',uid:9,team_id:2,ca:119,pa:175,
+    identity:{baseline:false,relation:'other_squad_candidate'}})
+  await load(data)
+  assert.equal(await el('#count').textContent(),'4')
+  assert.match(await el('#abilityHint').textContent(),/명단·CA·PA 자동 갱신/)
+  await el('tr[data-select="uid-9"] td').nth(1).click()
+  assert.match(await el('#player .bio').innerText(),/산하 선수단.*17세/)
+  assert.match(await el('#player .ability').innerText(),/119[\s\S]*175/)
+  data.squad.players.shift()
+  data.squad.save_uids.shift()
+  data.save.players.shift()
+  await load(data)
+  assert.equal(await el('#count').textContent(),'3')
+  assert.equal(await el('tr[data-select="uid-1"]').count(),0)
+  assert.deepEqual(errors,[])
+})
+
+test('Roster warnings stay local, dismiss per export and only send a confirmed offer ID',async t=>{
+  const browser=await chromium.launch({executablePath:process.env.QA_BROWSER||undefined})
+  t.after(()=>browser.close())
+  const p=await browser.newPage({viewport:{width:760,height:540},offline:true})
+  const errors=[]
+  p.on('pageerror',e=>errors.push(e.message))
+  p.setDefaultTimeout(3000)
+  await p.setContent(page)
+  await p.evaluate(()=>{
+    window.chrome??={}
+    window.sent=[]
+    window.chrome.webview={postMessage:v=>window.sent.push(v)}
+  })
+  const load=v=>p.evaluate(v=>receive(v),v)
+  const el=s=>p.locator(s)
+  const click=s=>el(s).first().click()
+  await load(snapshot(2))
+  const r={state:'collecting',sampled_unix_ms:Date.now(),history_error:'history error',
+    sources:{html_revision:1,html_warning:'과거 명단 <img src=x>',html_file:'old.html'}}
+  await load(r)
+  assert.equal(await el('#warning').innerText(),'history error')
+  await click('[data-page=season]')
+  assert.doesNotMatch(await el('#warning').innerText(),/과거 명단/)
+  await click('[data-page=players]')
+  await p.evaluate(()=>{window.sent=[]})
+  assert.match(await el('#rosterText').innerText(),/과거 명단 <img/)
+  assert.equal(await el('#rosterNotice img').count(),0)
+  assert.ok(await el('#applyRoster').isHidden())
+  await click('#dismissRoster')
+  await load(r)
+  await click('[data-page=match]')
+  await click('[data-page=players]')
+  assert.ok(await el('#rosterNotice').isHidden())
+  await click('#showRosterNotice')
+  assert.ok(await el('#rosterNotice').isVisible())
+  await click('#dismissRoster')
+  r.sources={html_revision:2,html_warning:'일부 명단',html_offer:{id:2,file:'<new>.html',players:2}}
+  await load(r)
+  assert.ok(await el('#rosterNotice').isVisible())
+  await click('#applyRoster')
+  assert.match(await el('#rosterText').innerText(),/<new>.html.*2명.*3명/)
+  await click('#dismissRoster')
+  assert.deepEqual(await p.evaluate(()=>window.sent),[])
+  await click('#applyRoster')
+  r.sources.html_revision=3
+  r.sources.html_offer.id=3
+  await load(r)
+  assert.match(await el('#applyRoster').innerText(),/최신 전체/)
+  await p.setViewportSize({width:390,height:630})
+  await click('#applyRoster')
+  assert.ok(await p.evaluate(()=>document.body.scrollWidth<=innerWidth))
+  await click('#applyRoster')
+  assert.ok(await el('#applyRoster').isDisabled())
+  assert.deepEqual(await p.evaluate(()=>window.sent),[{replace_roster:3}])
+  await load({roster_busy:true})
+  assert.ok(await el('#applyRoster').isEnabled())
+  await load({...r,sources:{}})
+  assert.ok(await el('#rosterNotice').isHidden())
+  assert.equal(await el('#warning').innerText(),'history error')
+  await load({...snapshot(2),static:true})
+  await load(r)
+  assert.ok(await el('#rosterNotice').isHidden())
+  assert.deepEqual(errors,[])
+})
 
 test('Dashboard keyboard, snapshot and layout regressions',async t=>{
   const browser=await chromium.launch({executablePath:process.env.QA_BROWSER||undefined})
@@ -237,6 +1316,7 @@ test('Dashboard keyboard, snapshot and layout regressions',async t=>{
     await el('.game').last().click()
     await click('[data-detail=tactics]')
     assert.equal(await el('#shapeSide1').getAttribute('aria-pressed'),'true')
+    assert.equal(await el('.shape-field .outfield').first().evaluate(e=>getComputedStyle(e).fill),blue)
     assert.equal(await el('.shape-field text').count(),22)
     assert.equal(await el('#phase1 .preset').textContent(),'<wide>')
     await el('#phase1').focus()
@@ -250,6 +1330,7 @@ test('Dashboard keyboard, snapshot and layout regressions',async t=>{
     await click('#showClosing')
     assert.equal(await el('.shape-field figcaption b').last().innerText(),'4-4-2')
     await click('#shapeSide0')
+    assert.equal(await el('.shape-field .outfield').first().evaluate(e=>getComputedStyle(e).fill),red)
     assert.equal(await el('.phase strong').count(),0)
     assert.match(await el('.phase-list').innerText(),/변경 시점/)
     await load(snapshot(5))
@@ -313,46 +1394,94 @@ test('Youth ratings require a native preview and a separate request to write a c
  const requests=()=>p.evaluate(()=>window.requests)
  const el=s=>p.locator(s)
  const dialog=el('#youthDialog')
- const preview={source:'<test>.fm',date:'2025-02-03',applied:0,
-   nations:[{name:'<Example>',before:150},...Array(120).fill({name:'테스트',before:100})],
-   options:[20,30].map(percent=>({percent,changed:121,after:[150*(100-percent)/100,...Array(120).fill(100-percent)]}))}
+ const preview={source:'<test>.fm',date:'2025-02-03',applied:20,editable:true,
+   nations:[{name:'<Example>',uid:123,base:163,before:130},{name:'대한민국',uid:101,base:110,before:88},
+    ...Array.from({length:120},(_,i)=>({name:'테스트 '+i,uid:200+i,base:100,before:80}))],
+   locked:[{name:'고정',uid:501,base:0,before:0}]}
+ const korea=el('input[aria-label="대한민국 사본 평점"]')
+ const first=el('#youthRows tr:first-child input')
+ const show=async(ticket,value=preview)=>{
+  await el('#openYouth').click()
+  assert.ok(await el('#youthCopy').isHidden())
+  await load({youth:{preview:value,ticket}})
+ }
  await load(snapshot(3))
  await el('[data-page=players]').click()
  assert.deepEqual(await requests(),[])
- await el('#openYouth').click()
+ await show(42)
  assert.deepEqual(await requests(),[{youth:'preview'}])
- assert.ok(await el('#youthCopy').isHidden())
- await load({youth:{preview,ticket:42}})
  assert.equal(await el('#youthRows tr:first-child td:first-child').innerText(),'<Example>')
- assert.equal(await el('#youthRows tr:first-child td:last-child').innerText(),'120')
+ assert.equal(await el('#youthRows tr:last-child input').count(),0)
+ assert.equal(await el('#youthApplied').innerText(),'현재 20% 하향')
  assert.equal(await el('#youthSource').innerText(),'<test>.fm · 2025-02-03 저장')
+ assert.equal(await first.inputValue(),'130')
+ assert.equal(await el('#youthRate').inputValue(),'20')
+ assert.ok(await el('#youthCopy').isDisabled())
  assert.ok(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth && d.scrollHeight<=d.clientHeight))
- await el('#youthRate').selectOption('30')
- assert.equal(await el('#youthRows tr:first-child td:last-child').innerText(),'105')
+ await el('#youthRate').fill('51')
+ assert.ok(await el('#youthApply').isDisabled())
+ await el('#youthRate').fill('27')
+ await el('#youthApply').click()
+ assert.equal(await first.inputValue(),'119')
+ assert.equal(await korea.inputValue(),'80')
+ await el('#youthSearch').fill('한국')
+ assert.equal(await el('#youthRows tr:visible').count(),1)
+ await korea.fill('0')
+ assert.ok(await el('#youthCopy').isDisabled())
+ await korea.fill('201')
+ assert.ok(await el('#youthCopy').isDisabled())
+ await korea.fill('90.5')
+ assert.ok(await el('#youthCopy').isDisabled())
+ await korea.fill('125')
+ assert.ok(await el('#youthCopy').isEnabled())
+ await el('#youthSearch').fill('')
+ await el('#youthChanged').check()
+ assert.equal(await el('#youthRows tr:visible').count(),122)
+ await el('#youthUndo').click()
+ assert.equal(await korea.inputValue(),'88')
+ assert.equal(await first.inputValue(),'130')
+ assert.ok(await el('#youthCopy').isDisabled())
  await p.keyboard.press('Escape')
  assert.ok(await dialog.isHidden())
  assert.deepEqual(await requests(),[{youth:'preview'}])
- await el('#openYouth').click()
- await load({youth:{preview,ticket:43}})
- await el('#youthRate').selectOption('30')
+ await show(43)
+ await el('#youthRate').fill('30')
+ await el('#youthRate').press('Enter')
+ assert.equal(await first.inputValue(),'114')
+ await el('button[aria-label="대한민국 기본값 복원"]').click()
+ assert.equal(await korea.inputValue(),'110')
  await el('#youthCopy').click()
- assert.deepEqual((await requests()).at(-1),{youth:'copy',ticket:43,percent:30})
+ assert.deepEqual((await requests()).at(-1),{youth:'copy',ticket:43,percent:30,edits:[{uid:101,rating:110}]})
  assert.ok(await el('#youthCopy').isDisabled())
  await p.keyboard.press('Escape')
  assert.ok(await dialog.isVisible())
  await load({youth:{error:'저장본이 바뀌었습니다'}})
  assert.ok(await el('#youthCopy').isHidden())
  await el('#youthRetry').click()
- await load({youth:{preview,ticket:44}})
+ await load({youth:{preview:{...preview,applied:null},ticket:44}})
+ assert.equal(await el('#youthApplied').innerText(),'현재 개별 설정')
+ assert.equal(await el('#youthRate').inputValue(),'')
+ await korea.fill('100')
  await el('#youthCopy').click()
- await load({youth:{file:'Youth-20-test.fm'}})
- assert.match(await el('#youthStatus').innerText(),/Companion.*Youth-20-test.fm/)
+ assert.deepEqual((await requests()).at(-1),{youth:'copy',ticket:44,percent:null,edits:[{uid:101,rating:100}]})
+ await load({youth:{file:'Youth-Custom-test.fm'}})
+ assert.match(await el('#youthStatus').innerText(),/Companion.*Youth-Custom-test.fm/)
  assert.ok(await el('#youthCopy').isHidden())
  await el('#youthClose').click()
- await el('#openYouth').click()
- await load({youth:{preview:{...preview,applied:20,options:[]},ticket:45}})
+ await show(45)
+ await el('#youthSearch').fill('한국')
+ await el('#youthReset').click()
+ assert.equal(await first.inputValue(),'163')
+ assert.equal(await korea.inputValue(),'110')
+ assert.equal(await el('#youthCount').innerText(),'122곳 변경')
+ await el('#youthCopy').click()
+ assert.deepEqual((await requests()).at(-1),{youth:'copy',ticket:45,percent:0,edits:[]})
+ await load({youth:{file:'Youth-Default-test.fm'}})
+ await el('#youthClose').click()
+ await show(46,{...preview,applied:0,editable:false})
  assert.ok(await el('#youthCopy').isHidden())
- assert.match(await el('#youthStatus').innerText(),/중복/)
+ assert.equal(await el('#youthRows input').count(),0)
+ assert.match(await el('#youthStatus').innerText(),/조회만/)
  await el('#youthClose').click()
  await el('[data-page=match]').click()
  await load({...snapshot(3),static:true})
@@ -474,6 +1603,7 @@ test('Saved goal replay stays inside the selected scoreboard',async t=>{
     assert.equal(await score(),'1 – 0')
     assert.equal(await el('.replay-who strong').innerText(),'<Player A>')
     const startPath=await el('.goal-net.c0 path').getAttribute('d')
+    assert.equal(await el('.goal-net').evaluate(e=>getComputedStyle(e).color),red)
     await click('#goalPlay')
     await run(170)
     assert.notEqual(await el('.goal-net path').getAttribute('d'),startPath)
@@ -488,6 +1618,7 @@ test('Saved goal replay stays inside the selected scoreboard',async t=>{
     await run(1300)
     assert.equal(await score(),'1 – 2')
     assert.ok(await el('.goal-net.c1').isVisible())
+    assert.equal(await el('.goal-net').evaluate(e=>getComputedStyle(e).color),blue)
     assert.match(await el('#goalSeek').getAttribute('aria-valuetext'),/90\+3′ · 역전골.*Player C/)
     assert.equal(await el('#goalPlay').getAttribute('aria-label'),'처음부터 재생')
     await run(2500)
@@ -970,7 +2101,8 @@ test('Rematch freezes both fixtures until close, accepts the newest refresh and 
   await get('#closeRematch').click()
   assert.equal(await get('.game').count(),0)
   assert.match(await get('#warning').innerText(),/새 저장본/)
-  assert.equal(await p.evaluate(()=>document.activeElement.id),'league')
+  assert.ok(await get('.setup').isVisible())
+  assert.equal(await p.evaluate(()=>document.activeElement.id),'checkSource')
 })
 
 test('Training management handles references, exceptions, notes, and isolated save previews',async t=>{
@@ -1036,12 +2168,19 @@ test('Training management handles references, exceptions, notes, and isolated sa
   await click('#tr-players')
   await el('#trOrder').selectOption('satisfaction')
   assert.match(await el('#trTotal').innerText(),/3명 · 만족도 판독 2명/)
+  await el('#trQuery').fill('no such player')
+  assert.ok(await el('#trEmpty').isVisible())
+  await click('[data-tr=reset]')
+  assert.equal(await el('#trQuery').inputValue(),'')
+  assert.ok(await el('#trQuery').evaluate(input=>input===document.activeElement))
+  assert.equal(await el('#trPlayers tr').count(),3)
   assert.match(await el('#trPlayers tr').first().innerText(),/Player B.*-38 → -20 · 무난.*과거 불만.*52 · 훈련 수준 낮음/)
   assert.match(await el('#trPlayers tr').nth(1).innerText(),/가나다.*0 · 무난.*부상·재활 중.*71 · 최근 훈련 세션에 만족/)
   assert.match(await el('#trPlayers tr').last().innerText(),/Player C.*—/)
   await el('#trGroup').selectOption('rehab')
   assert.equal(await el('#trPlayers tr').count(),1)
-  assert.match(await el('#trPlayers').innerText(),/83%.*72%.*1 \/ 1.*슈팅.*재활/)
+  const rehabRow=(await el('#trPlayers tr').innerText()).replace(/\s+/g,' ')
+  assert.match(rehabRow,/가나다.*83%.*72%.*1 \/ 1.*슈팅.*재활/)
   await click('#tr-notes')
   assert.equal(await el('.tr-reason').count(),1)
   assert.deepEqual(await el('.tr-totals b').allTextContents(),['현재 불만 0명','과거 불만 1명'])
@@ -1187,8 +2326,11 @@ test('Rematch keeps the pitch balanced, names accessible and pressure stats cons
   const longName='Román de la Peña <Example> & A Very Long Surname'
   for(const index of [0,15])data.save.history.matches[index].lineup[5].name=longName
   const p=await rematchPage(t,data),get=s=>p.locator(s)
+  const faces=Object.fromEntries(data.save.history.matches[0].lineup.map(a=>[a.uid,{name:a.name,cutout:photo}]))
+  await p.evaluate(faces=>receive({face_revision:1,faces}),faces)
   await p.emulateMedia({reducedMotion:'reduce'})
   await get('#openRematch').click()
+  assert.equal(await get('.rm-pitch button:visible img').count(),11)
   const layout=()=>get('.rm-pitch').evaluate(field=>{
     const bounds=field.getBoundingClientRect()
     const visible=[...field.querySelectorAll('button:not([hidden])')]
@@ -1249,6 +2391,197 @@ test('Rematch honors the visible pin action when a save arrives and skips remove
   await load(snapshot(0))
   await get('#latest').click()
   assert.equal(await get('#rematch,.game').count(),0)
-  assert.equal(await p.evaluate(()=>document.activeElement.id),'league')
+  assert.ok(await get('.setup').isVisible())
+  assert.equal(await p.evaluate(()=>document.activeElement.id),'checkSource')
   assert.match(await get('#warning').innerText(),/새 저장본/)
+})
+
+test('Season filters, previews and match round trips isolate the automatic table',async t=>{
+ const browser=await chromium.launch({executablePath:process.env.QA_BROWSER||undefined})
+ t.after(()=>browser.close())
+ const p=await browser.newPage({viewport:{width:1000,height:700},offline:true})
+ p.setDefaultTimeout(4500)
+ const errors=[]
+ p.on('pageerror',e=>errors.push(e.message))
+ await p.setContent(page)
+ await p.evaluate(()=>{
+  window.sent=[]
+  window.chrome??={}
+  window.chrome.webview={postMessage:v=>window.sent.push(v)}
+ })
+ const load=data=>p.evaluate(v=>receive(v),data)
+ const el=s=>p.locator(s)
+ const click=s=>el(s).first().click()
+ const request=()=>p.evaluate(()=>window.sent.at(-1))
+ const file=(name,n)=>{
+  const v=snapshot(n)
+  v.save.source=name
+  for(const [i,f] of v.save.history.matches.entries()){
+   f.competition=i===0?'Cup':'Premier League'
+   f.tactics=[i%2?'Blue mk2 Basic':'Blue mk2.1 Wide']
+   f.sides[f.us].detail={clear_cut_chances:2}
+   f.goals=f.sides.flatMap((s,side)=>Array.from({length:s.score},()=>({side,minute:35,scorer:'A'})))
+   if(i===2||i===4){
+    f.recorded_preset={name:f.tactics[0],team_bits:[3,6],mentality_code:6,setting_14_code:2}
+    f.preset_matches_opening=true
+    f.formations=[{changes:[],preset_candidates:[{tick:10800,tactic:'Press',minute:46}],
+      team_orders:[{tick:2400,team_bits:[3,6],mentality_code:7,setting_14_code:2,named:false}],
+      clock:{half_tick:10800,restart_tick:10858,end_tick:21658,half_time_subs:7}},{}]
+    f.goals.forEach((g,j)=>g.event_tick=8300+j)
+    f.chance_events=[{side:0,tick:5800},{side:0,tick:18000}]
+    f.sides[0].detail.shots_by_period=[10,0,0,0]
+    f.sides[1].detail={shots_by_period:[10,0,0,0],clear_cut_chances:0}
+    f.shot_events=f.sides.flatMap((s,side)=>Array.from({length:s.shots},(_,j)=>
+      ({side,tick:240*(j+1)+side,minute_zero_based:j+1,second:0})))
+    if(i===4){
+     f.formations[0]={changes:[],missing_period_records:true,no_orders:{same_slots:true,interval_sub_tick:11300}}
+     f.sides[1].detail.shots_by_period=[9,1,0,0]
+     f.shot_events[19]={side:1,tick:11380,minute_zero_based:45,second:0}
+    }
+   }
+  }
+  return v
+ }
+ await load(file('new.fm',20))
+ await click('[data-page=season]')
+ await load({season:{id:(await request()).id,files:['old.fm','bad.fm']}})
+ assert.match(await el('.sn-heading h2').innerText(),/19경기/)
+ assert.equal(await el('#sn-goals').inputValue(),'190')
+ await el('#sn-year').selectOption('all')
+ assert.match(await el('.sn-heading h2').innerText(),/전체 대회 20경기/)
+ await el('#sn-league').selectOption('Premier League')
+ assert.equal(await el('#sn-goals').count(),0)
+ await el('#sn-year').selectOption('2024')
+ await el('#sn-goals').fill('100')
+ await click('#sn-apply')
+ const goal=await request()
+ assert.deepEqual(goal.target,[100,38])
+ await load({season:{id:goal.id,stored:true}})
+ await el('#sn-venue').selectOption('1')
+ assert.equal(await el('#sn-goals').count(),0)
+ await el('#sn-venue').selectOption('')
+ assert.equal(await el('#sn-goals').inputValue(),'100')
+ await click('#sn-methodTab')
+ assert.deepEqual(await el('.sn-compare [data-group-row] td:nth-child(2)').allTextContents(),['1','1','17'])
+ await el('#sn-method').selectOption('instant')
+ assert.equal(await el('#sn-goals').count(),0)
+ assert.match(await el('.sn-heading h2').innerText(),/1경기 · 즉석 결과 추정/)
+ await click('#sn-intervalTab')
+ assert.equal(await el('#sn-basis').inputValue(),'missing')
+ assert.equal(await el('#sn-scope').count(),0)
+ await el('#sn-method').selectOption('direct')
+ assert.equal(await el('#sn-basis').inputValue(),'')
+ await click('#sn-expand0')
+ assert.match(await el('#sn-record0').innerText(),/10:00 · 전술명 없는 설정 기록 · 팀 지침 동일 · 성향 공격형 → 극단적 공격형/)
+ await click('#sn-expand0')
+ await el('#sn-method').selectOption('')
+ assert.equal(await el('#sn-goals').inputValue(),'100')
+ await el('#sn-basis').selectOption('regular')
+ assert.deepEqual(await el('.sn-compare [data-group-row] td:first-child small').allTextContents(),['직접 진행 추정','즉석 결과 추정'])
+ await click('#sn-g1')
+ assert.equal(await el('#sn-review [data-season=match]').count(),1)
+ await click('#sn-expand0')
+ assert.equal(await el('#sn-record0 .sn-used').count(),2)
+ await click('#sn-expand0')
+ await el('#sn-basis').selectOption('')
+ await el('#sn-league').selectOption('Cup')
+ assert.equal(await el('#sn-goals').inputValue(),'')
+ await el('#sn-league').selectOption('Premier League')
+ await el('#sn-tactic').selectOption('v:mk2.1')
+ assert.match(await el('.sn-heading h2').innerText(),/9경기/)
+ await click('#sn-intervalTab')
+ assert.match(await el('.sn-compare').innerText(),/1 \/ 9경기 집계/)
+ assert.match(await el('.sn-compare').innerText(),/20\.00 · 20\.00/)
+ assert.match(await el('.sn-compare').innerText(),/전술 전환 기록 없음 1경기/)
+ await el('#sn-basis').selectOption('missing')
+ assert.match(await el('.sn-compare').innerText(),/1 \/ 1경기 집계/)
+ assert.equal(await el('#sn-scope').count(),0)
+ assert.equal(await el('#sn-review [data-season=match]').count(),1)
+ await click('#sn-expand0')
+ assert.match(await el('#sn-record0 .sn-interval').innerText(),/중간 전환 여부.*45:00.*90:00/s)
+ await click('#sn-expand0')
+ await el('#sn-basis').selectOption('')
+ await click('#sn-totals')
+ assert.match(await el('.sn-compare').innerText(),/10 · 10/)
+ await click('#sn-g1')
+ assert.equal(await el('#sn-review [data-season=match]').count(),1)
+ await click('#sn-expand0')
+ assert.match(await el('#sn-record0 .sn-used').innerText(),/하프타임.*Press/s)
+ assert.match(await el('#sn-record0 .sn-interval').innerText(),/하프타임 7명 교체/)
+ await click('#sn-all')
+ await el('#sn-situation').selectOption('nil')
+ assert.equal(await el('.sn-compare [data-group-row]').count(),1)
+ assert.equal(await el('#sn-review [data-season=match]').count(),1)
+ await click('#sn-expand0')
+ assert.match(await el('#sn-record0 .sn-interval').innerText(),/시작 점수.*0–0/s)
+ await el('#sn-scope').selectOption('switched')
+ assert.equal(await el('.sn-compare [data-group-row]').count(),0)
+ assert.equal(await el('#sn-review [data-season=match]').count(),0)
+ assert.match(await el('.sn-compare').innerText(),/조건에 맞는 구간 없음 · 1경기/)
+ await el('#sn-situation').selectOption('')
+ assert.equal(await el('.sn-compare [data-group-row]').count(),1)
+ await click('#sn-expand0')
+ assert.match(await el('#sn-record0 .sn-interval').innerText(),/Press/)
+ await el('#sn-scope').selectOption('opening')
+ await click('#sn-expand0')
+ assert.doesNotMatch(await el('#sn-record0 .sn-interval').innerText(),/Press/)
+ await el('#sn-scope').selectOption('')
+ assert.equal(await el('.sn-compare [data-group-row]').count(),2)
+ await click('#sn-shapeTab')
+ await click('#sn-attackTab')
+ assert.match(await el('.sn-compare').innerText(),/전환율/)
+ await click('#sn-roleTab')
+ assert.match(await el('.sn-compare').innerText(),/배정 미확인/)
+ await click('#sn-playerTab')
+ await el('#sn-player').selectOption('1')
+ await el('#sn-second').selectOption('2')
+ assert.match(await el('.sn-compare').innerText(),/둘 다 미출전/)
+ await el('#sn-file').selectOption('bad.fm')
+ const old=await request()
+ await el('#sn-file').selectOption('old.fm')
+ const chosen=await request()
+ await load({season:{...file('bad.fm',4),id:old.id}})
+ assert.equal(await el('.sn-summary').count(),0)
+ await load({season:{...file('old.fm',30),id:chosen.id}})
+ await click('#sn-g0')
+ await click('#sn-blank')
+ await el('#sn-sort').selectOption('many')
+ await click('#sn-expand9')
+ assert.ok(await el('#sn-record9').isVisible())
+ await click('#sn-m9')
+ assert.match(await el('#source').innerText(),/old.fm/)
+ await load(file('fresh.fm',5))
+ assert.equal(await el('.game').count(),29)
+ await click('#backSeason')
+ assert.equal(await el('#sn-blank').getAttribute('aria-pressed'),'true')
+ assert.equal(await el('#sn-sort').inputValue(),'many')
+ assert.equal(await p.evaluate(()=>document.activeElement.id),'sn-m9')
+ assert.ok(await el('#sn-record9').isVisible())
+ assert.ok(await p.evaluate(()=>$('page').scrollTop>0))
+ assert.equal(await el('#sn-file').inputValue(),'old.fm')
+ await click('#sn-m1')
+ await p.keyboard.press('Escape')
+ await el('#sn-file').selectOption('')
+ assert.match(await el('.sn-heading h2').innerText(),/4경기/)
+ await el('#sn-file').selectOption('bad.fm')
+ await load({season:{id:(await request()).id,error:'읽을 수 없습니다.'}})
+ assert.equal(await el('.sn-summary').count(),0)
+ assert.equal(await el('.sn-warn').innerText(),'읽을 수 없습니다.')
+ await el('#sn-file').selectOption('')
+ const incomplete=file('past.fm',6)
+ incomplete.save.year=2025
+ incomplete.save.day_code=240
+ await load(incomplete)
+ assert.match(await el('.sn-warn').innerText(),/보류/)
+ assert.equal(await el('.sn-race').count(),0)
+ await el('#sn-year').selectOption('all')
+ await click('#sn-intervalTab')
+ await el('#sn-basis').selectOption('regular')
+ for(const width of [760,390]){
+  await p.setViewportSize({width,height:540})
+  assert.equal(await p.evaluate(()=>document.body.scrollWidth<=innerWidth && $('page').scrollWidth<=$('page').clientWidth),true)
+ }
+ await click('[data-page=match]')
+ assert.equal(await el('.game').count(),6)
+ assert.deepEqual(errors,[])
 })

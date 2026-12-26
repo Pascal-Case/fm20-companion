@@ -1,4 +1,5 @@
 use crate::{
+    board::{AWAY_UNKNOWN, HOME_UNKNOWN},
     live::{Live, Metrics},
     save,
 };
@@ -69,6 +70,16 @@ impl Record {
 }
 const CONFIRM_MS: u64 = 5000;
 
+// A missing label can bridge adjacent reads of this match, but must never
+// connect unrelated boards across a long interruption or a known team change.
+fn same_side(old: &str, next: &str, unknown: &str, gap_ms: u64) -> bool {
+    if old == unknown || next == unknown {
+        gap_ms <= 30_000
+    } else {
+        old == next
+    }
+}
+
 #[derive(Default)]
 pub struct Book {
     pub latest: Option<Record>,
@@ -117,9 +128,10 @@ impl Book {
         let score = [b.home_goals, b.away_goals];
         let new_game = self.separated
             || self.latest.as_ref().is_none_or(|p| {
-                p.home != b.home
-                    || p.away != b.away
-                    || ms.saturating_sub(p.last_seen_unix_ms) > 30 * 60_000
+                let gap = ms.saturating_sub(p.last_seen_unix_ms);
+                !same_side(&p.home, &b.home, HOME_UNKNOWN, gap)
+                    || !same_side(&p.away, &b.away, AWAY_UNKNOWN, gap)
+                    || gap > 30 * 60_000
                     || (p.result_confirmed && s.kind != "finished")
             });
         if new_game {
@@ -140,8 +152,16 @@ impl Book {
         {
             return false;
         }
-        if r.result_confirmed && score == r.score && s.metrics == Default::default() {
+        let recovered = (r.home == HOME_UNKNOWN && b.home != HOME_UNKNOWN)
+            || (r.away == AWAY_UNKNOWN && b.away != AWAY_UNKNOWN);
+        if !recovered && r.result_confirmed && score == r.score && s.metrics == Default::default() {
             return false;
+        }
+        if r.home == HOME_UNKNOWN {
+            r.home.clone_from(&b.home);
+        }
+        if r.away == AWAY_UNKNOWN {
+            r.away.clone_from(&b.away);
         }
         if matches!(s.kind, "playing" | "extra_time" | "paused")
             && let Some(clock) = b.clock.as_ref().filter(|v| seconds(v).is_some())
@@ -292,6 +312,27 @@ mod tests {
         let mut legacy = serde_json::to_value(end).unwrap();
         legacy.as_object_mut().unwrap().remove("formations");
         assert!(serde_json::from_value::<Record>(legacy).unwrap().formations[0].is_empty());
+    }
+    #[test]
+    fn missing_names_do_not_stop_the_clock_or_split_a_continuous_match() {
+        let mut book = Book::default();
+        let mut first = scene("24:56", 1, 2, "playing");
+        first.board.as_mut().unwrap().home = HOME_UNKNOWN.into();
+        assert!(book.observe(&first, 1_000));
+        assert!(book.observe(&scene("25:09", 1, 2, "playing"), 2_000));
+        let mut next = scene("26:00", 2, 2, "playing");
+        next.board.as_mut().unwrap().away = AWAY_UNKNOWN.into();
+        assert!(book.observe(&next, 3_000));
+        let r = book.latest.as_ref().unwrap();
+        assert_eq!((r.home.as_str(), r.away.as_str()), ("홈팀", "원정팀"));
+        assert_eq!(r.first_seen_unix_ms, 1_000);
+        assert_eq!(r.clock.as_deref(), Some("26:00"));
+        assert_eq!(r.score_changes.len(), 2);
+        next.board.as_mut().unwrap().home = "다른팀".into();
+        assert!(book.observe(&next, 4_000));
+        assert_eq!(book.latest.as_ref().unwrap().first_seen_unix_ms, 4_000);
+        assert!(book.observe(&next, 65_000));
+        assert_eq!(book.latest.unwrap().first_seen_unix_ms, 65_000);
     }
     #[test]
     fn cancellation_and_stats_keep_independent_times() {
