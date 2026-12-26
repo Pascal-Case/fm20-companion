@@ -34,11 +34,20 @@ fn document() -> String {
         .replace("/*YOUTH*/", include_str!("../web/youth.js"))
         .replace("/*TRAINING_STYLE*/", include_str!("../web/training.css"))
         .replace("/*TRAINING*/", include_str!("../web/training.js"))
-        .replace("/*SOCIAL_STYLE*/", include_str!("../web/social.css"))
+        .replace(
+            "/*SOCIAL_STYLE*/",
+            concat!(
+                include_str!("../web/social.css"),
+                "\n",
+                include_str!("../web/community.css")
+            ),
+        )
         .replace(
             "/*SOCIAL*/",
             concat!(
                 include_str!("../web/social-settings.js"),
+                "\n",
+                include_str!("../web/community.js"),
                 "\n",
                 include_str!("../web/social.js")
             ),
@@ -563,7 +572,19 @@ mod tests {
               page='social'
               save={imported_unix_ms:7,club_id:1,source:'test.fm'}
               render()
-              Social.receive({id:1,version:2,threads:[],fans:[{role:'legend',name:'테리',handle:'blue_terry',voice:'수비'}],settings:{active:100,people:12,depth:3,rivals:15,recall:30,arguments:45,accounts:{}}})
+              const community={fixture:5,official:true,topics:[{uid:1,name:'푸스코',title:'전반에 벌써 교체?',before:'아스날전 38분',fact:'13′·22′ 득점 → 28′ 교체'}],
+                opinions:[{index:0,stance:1,turnout:11,up:8}],primary:0,popular:true,meme:'compare',
+                visitors:[{name:'노팅엄 목도리',handle:'stand_forest',text:'우리 수비가 고생했네.'}]}
+              Social.receive({id:1,version:2,threads:[{
+                event:{key:'2117-10-16-m-5-8-4-1',date:'2117-10-16',club:'첼시',game:{opponent:'노팅엄 포레스트',competition:'리그',scored:4,conceded:1},players:[]},
+                local:{caption:'원정 승리',posts:[{author:'deckchair',text:'해트트릭 하려면 몇 분 안에 해야 돼?'}]},edition:{community}
+              }],fans:[{role:'legend',name:'테리',handle:'blue_terry',voice:'수비'},{role:'fan',name:'접이식 의자',handle:'deckchair',voice:'선발'}],settings:{active:160,people:12,depth:3,rivals:15,recall:30,arguments:45,accounts:{}}})
+              const stream=document.querySelector('.so-stream')
+              if(stream.scrollWidth>stream.clientWidth+1||!stream.querySelector('#cm-meme')||!stream.textContent.includes('인기글'))throw Error('match card')
+              document.querySelector('[data-cm-seat=away]').focus()
+              document.querySelector('[data-cm-seat=away]').click()
+              if(!document.querySelector('.cm-guest')||document.activeElement.dataset.cmSeat!=='away')throw Error('away stand')
+              document.querySelector('[data-cm-seat=home]').click()
               document.querySelector('[data-so-settings]').click()
               const nav=document.querySelector('[data-sp-tab=tone]')
               nav.click()

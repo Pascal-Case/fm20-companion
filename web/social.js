@@ -32,6 +32,7 @@ const Stands=(()=>{
 const Social=(()=>{
  let model=null, serial=0, active=null, revision=null, error='', tab='all', author='', event='', limit=5
  let timelineSource='',restoreTop=null, saving=null,notice=''
+ let pending=null,archived=null,featured=null,away=false,expanded=false
  const replies=new Set(), liked=new Set()
  const svg=(paths,cls='')=>`<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${paths}</svg>`
  const comment=svg('<path d="M21 11a9 9 0 0 1-9 9H4l1.8-3.8A9 9 0 1 1 21 11Z"/>')
@@ -51,7 +52,7 @@ const Social=(()=>{
  }
  function request(){
   const revision=save?.imported_unix_ms
-  if(!revision||!window.chrome?.webview||offline)return
+  if(!revision||!window.chrome?.webview||offline||active)return
   const id=++serial
   active={id}
   error=''
@@ -71,7 +72,7 @@ const Social=(()=>{
    restoreTop=same&&$('page').querySelector('.so-wrap')?restoreTop??$('page').scrollTop:null
    timelineSource=source
    revision=save?.imported_unix_ms
-   model=null;active=null;error='';notice='';saving=null;SocialSettings.close()
+   model=null;active=null;archived=null;away=false;expanded=false;error='';notice='';saving=null;SocialSettings.close()
    if(!same){
     tab='all';author='';event='';limit=5
     replies.clear();liked.clear()
@@ -106,12 +107,26 @@ const Social=(()=>{
    return
   }
   if(!active||v.id!==active.id)return
-  const reload=active.reload
+  const {reload,original}=active
   active=null
+  if(revision!==save?.imported_unix_ms)return
+  if(original){
+   if(v.version===model?.version&&v.original?.event.key===original){
+    archived=v.original
+    select(original)
+   }else{
+    error=v.error||'현재 기록에서 원문을 찾지 못했습니다.'
+    if(page==='social')paint()
+   }
+   if(reload&&page==='social')request()
+   else resolveVisit()
+   return
+  }
   if(v.error)error=v.error
   else {
    model=v
-   if(event&&!v.threads.some(t=>t.event.key===event))event=''
+   Community.receive(v.community)
+   if(event&&archived?.event.key!==event&&!v.threads.some(t=>t.event.key===event))event=''
    if(author&&!fanBy(author))author=''
    const alias=save?.terraces?.alias,chair=fanBy('deckchair')
    if(alias&&chair)chair.name=alias
@@ -122,6 +137,7 @@ const Social=(()=>{
    if(reload)request()
   }
   restoreTop=null
+  if(!error)resolveVisit()
  }
  const idButton=(f)=>`<button class="so-user" data-so-author="${esc(f.handle)}"><b>${esc(f.name)}</b> <small>@${esc(f.handle)}</small>${f.role==='press'||f.role==='rival'||f.role==='legend'?`<span class="so-kind so-${f.role}">${role(f)}</span>`:''}</button>`
  function storyArt(e){
@@ -177,8 +193,8 @@ const Social=(()=>{
   if(!q)return ''
   const original=fanBy(q.author)
   if(!original)return ''
-  const link=q.event&&model.threads.some(t=>t.event.key===q.event)&&event!==q.event
-  return `<blockquote class="so-embed" data-source="${esc(String(q.id))}">${idButton({...original,name:q.name})}<small>${fmtDate(q.date)} · 원문 인용</small><p>${esc(q.text)}</p>${link?`<button class="so-origin" data-so-origin="${esc(q.event)}">당시 소식 보기 →</button>`:''}</blockquote>`
+  const link=q.event&&(model.version||model.threads.some(t=>t.event.key===q.event))&&event!==q.event
+  return `<blockquote class="so-embed" data-source="${esc(String(q.id))}">${idButton({...original,name:q.name})}<small>${fmtDate(q.date)} · 원문 인용</small><p>${esc(q.text)}</p>${link?`<button class="so-origin" data-line="${q.id}" data-so-origin="${esc(q.event)}">당시 소식 보기 →</button>`:''}</blockquote>`
  }
  function ballot(t){
   const e=t.event,p=model.analytics?.polls?.[e.key],out=p?.result
@@ -207,14 +223,14 @@ const Social=(()=>{
   return `${rows||m?`<section class="so-pulse"><h3>지금 팬들이 하는 얘기</h3>${rows}${m?`<details><summary>${esc(m.phrase)} · ${m.events}건</summary>${esc(m.text)}</details>`:''}</section>`:''}
    ${a.seasons.length?`<details class="so-usage"><summary>시즌별 팬 기록</summary>${a.seasons.map(s=>`<div class="so-season"><b>${s.year}/${(''+(+s.year+1)).slice(-2)}</b><br>
     ${s.player?`가장 많이 언급한 선수 · ${esc(s.player.name)} ${s.player.posts}건<br>`:''}
-    ${s.authors.map(([h,n])=>esc(fanBy(h)?.name||h)+' '+n+'건').join(' · ')}${Stands.award(save,s.year)||embed(s.sample)}</div>`).join('')}</details>`:''}`
+    ${s.authors.map(([h,n])=>esc(fanBy(h)?.name||h)+' '+n+'건').join(' · ')}${save?.terraces?.awards?.[s.year]&&model.community?'':Stands.award(save,s.year)||embed(s.sample)}</div>`).join('')}</details>`:''}`
  }
  function bio(f){
   const a=model.activity, pairs=a?.friends?.[f.handle], latest=a?.latest?.[f.handle]
   const record=f.handle==='teamdesk'?`<small>최근 선발 기록에 따른 앱의 예상입니다.</small>`+
    Object.entries(model.analytics?.records||{}).reverse().map(([y,[n,x,k,m]])=>`<div>${esc(y)} 시즌 · 공식전 ${n}경기 · 명단 ${x}/${11*n} · 위치 ${k?m+'/'+11*k:'미확인'}</div>`).join('')+
    Object.entries(model.analytics?.unverified||{}).reverse().map(([y,n])=>`<div>${esc(y)} 시즌 · 미확인 ${n}건</div>`).join(''):''
-  return `<div class="so-memory">${record}
+  return `<div class="so-memory">${record}${Community.disputes(f)}
    ${pairs?.length?`<div>자주 대화한 계정 ${pairs.map(([h,n])=>`<button data-so-author="${esc(h)}">@${esc(h)} · ${n}회</button>`).join(' ')}</div>`:''}
    ${latest?`<details><summary>최근 발언 · ${fmtDate(latest.date)}</summary>${esc(latest.text)}</details>`:''}
    ${model.version?`<button data-so-person="${esc(f.handle)}">이 계정 설정</button>`:''}</div>`
@@ -240,7 +256,7 @@ const Social=(()=>{
     ${(author||tab==='rival')&&parent?`<blockquote>${esc(parent.text)}</blockquote>`:''}
     <p>${esc(p.text)}</p>${embed(p.quote)}
     ${r?`<details class="so-recall"><summary>이전에 남긴 글 · ${fmtDate(r.date)} · ${esc(r.subject)}</summary>${esc(r.text)}</details>`:''}
-    ${chain.length||(!target&&!inline)?`<div class="so-tools">
+    ${chain.length||(!target&&(!inline||featured===t))?`<div class="so-tools">
      ${chain.length?`<button data-so-replies="${esc(id)}" aria-expanded="${expanded}">${comment} 대화 ${chain.length}</button>`:''}
      ${like(id)}</div>`:''}
    </div></article>${chain.length&&expanded?`<div class="so-replies so-dialogue">${chain.map(j=>post(j,true)).join('')}</div>`:''}`
@@ -263,6 +279,53 @@ const Social=(()=>{
     <button class="so-user" data-so-author="${esc(l.handle)}"><b>${esc(l.name)}</b><small>@${esc(l.handle)} · ${fmtDate(l.date)}</small></button>
     <p>${esc(l.text)}</p></div>`).join('')}</aside>`
  }
+ function visit(key,line=null){
+  pending={key,line,revision:save.imported_unix_ms}
+  if(page!=='social')return navigate('social')
+  resolveVisit()
+ }
+ function resolveVisit(){
+  if(!pending||!model||active)return
+  const {key,line,revision:requested}=pending
+  pending=null
+  if(requested!==revision)return
+  if(model.threads.some(t=>t.event.key===key)||archived?.event.key===key){
+   select(key)
+  }else if(model.version){
+   const id=++serial
+   active={id,original:key}
+   window.chrome.webview.postMessage({social:'original',id,revision,branch:model.version,event:key,line})
+  }
+ }
+ function select(key){
+  author='';tab='all';event=key;away=false;expanded=false
+  if(page==='social')reset()
+ }
+ function feature(t){
+  if(!t)return ''
+  const {event:e,local:b}=t,c=t.edition.community,topic=c.topics[0]
+  const home=!(away&&c.visitors.length)
+  const seat=(side,name)=>`<button data-cm-seat="${side}" aria-pressed="${home===(side==='home')}">${esc(name)} 팬석</button>`
+  const lead=`<div class="cm-top"><div class="cm-score">${badge('clubs',e.logo,0)}${esc(e.club)} <strong>${e.game.scored} – ${e.game.conceded}</strong> ${esc(e.game.opponent)}${badge('clubs',e.game.opponent_logo,1)}</div><small>${fmtDate(e.date)} · ${e.game.home?'홈':'원정'}</small></div>`
+  const nav=c.visitors.length?`<div class="cm-seats" role="group" aria-label="경기별 팬석">${seat('home','우리')}${seat('away',e.game.opponent)}</div>`:''
+  const frame=body=>`<section class="cm-feature" aria-label="이번 경기 팬 반응">${lead}${nav}${body}</section>`
+  if(!home)return frame(c.visitors.map((v,i)=>`<article class="so-post cm-guest"><span class="so-ava so-avatar-${i+1}">${esc(v.name[0])}</span><div><b>${esc(v.name)}</b>
+   <small> @${esc(v.handle)}</small>${v.parent!=null?`<small class="so-target">@${esc(c.visitors[v.parent].handle)}에게 보낸 답글</small>`:''}<p>${esc(v.text)}</p></div></article>`).join(''))
+  const post=discussion(b.posts,e,e.key+'-base',t)
+  const ids=c.opinions.map(v=>v.index),main=c.opinions.find(v=>v.index===c.primary)
+  const quote=c.minority!=null?c.minority:b.posts.findIndex(p=>p.quote?.event.includes('-v-'))
+  const prior=quote>=0?`<div class="cm-label">${c.minority!=null?'소수 적중 · 다시 뜬 예측':'선발 예측 결과'}</div>${post(quote)}`:''
+  const fact=topic?`<div class="cm-facts"><h2>${esc(topic.title)}</h2><div>${esc(topic.fact)}</div>${topic.before&&!c.meme?`<small>${esc(topic.before)}</small>`:''}</div>`:''
+  const other=c.topics[1]
+  const next=other?`<details class="cm-second"><summary>또 다른 쟁점 · ${esc(other.title)}</summary>${esc(other.fact)}</details>`:''
+  const preview=[main?.index,c.opinions.find(v=>b.posts[v.index].parent===main?.index&&main?.stance*v.stance<0)?.index??
+   c.opinions.find(v=>v.stance!==main?.stance)?.index].filter(Number.isInteger)
+  const list=[...new Set([...preview,...(expanded?ids:[])])]
+  const label=main&&c.popular?`이번 경기 인기글 · 추천 ${main.up} · 투표 ${main.turnout}명`:'팬 의견'
+  const more=ids.length>preview.length?`<button class="cm-more" data-cm-all aria-expanded="${expanded}">${expanded?'대화 접기':`대화 전체 보기 · ${ids.length}개`}</button>`:''
+  return frame(fanStory(e)+fact+prior+(main?`<div class="cm-label">${label}</div>`:'')+
+    list.map(i=>post(i,true)).join('')+more+Community.canvas(t)+next)
+ }
  function group(t,b){
   const e=t.event, extra=b!==t.local, by=historical(reporter(e)?.handle,t)
   const key=e.key+(b===t.follow?'-follow':b===t.extra?'-ai':extra?'-old'+t.earlier.indexOf(b):'-base'), expanded=replies.has(key)
@@ -284,9 +347,14 @@ const Social=(()=>{
     </div>${!extra&&job?`<small class="so-error">${esc(job)}</small>`:''}</div></article>`
    if(expanded)result+=`<div class="so-replies">${comments.map(i=>post(i)).join('')}</div>`
   }
-  if(!extra)result+=fanStory(e)
+  if(!extra&&featured!==t){
+   result+=fanStory(e)
+   if(t.edition?.community&&!author&&tab==='all')result+=`<button class="cm-more" data-so-origin="${esc(e.key)}">경기 팬석 보기 →</button>`
+  }
   if(tab==='club')return result
   const visible=b.posts.flatMap((p,i)=>{
+   const c=t.edition?.community
+   if(!extra&&featured===t&&(c.opinions.some(v=>v.index===i)||c.minority===i||p.quote?.event.includes('-v-')))return []
    const type=fanBy(p.author)?.role
    const show=author?p.author===author:['rival','press','legend'].includes(tab)?type===tab:
     p.parent==null&&(tab==='fans'?type!=='press'&&type!=='legend':!p.reply)
@@ -342,10 +410,13 @@ const Social=(()=>{
   const focus=document.activeElement
   const keep=root.contains(focus)
   const opened=new Set([...root.querySelectorAll('details[open]')].map(d=>d.querySelector('summary')?.textContent))
-  const timeline=model?.threads||[], first=timeline[0]?.event
+  const timeline=archived&&archived.event.key===event?[archived,...model.threads]:model?.threads||[], first=timeline[0]?.event
   const list=timeline.filter(t=>!event||event===t.event.key).filter(matchesTab)
   const f=fanBy(author)
   const status=error||notice||(active&&!model?'저장된 소식을 불러오고 있습니다.':!first?'이번 시즌에 확인된 소식이 없습니다.':'')
+  const latest=tab==='all'&&!author?list.find(t=>t.event.game):null
+  const card=latest?.edition?.community
+  featured=card&&(card.opinions.length||card.minority!=null||card.visitors.length||card.meme)?latest:null
   const body=list.slice(0,limit).map(t=>batches(t).map(b=>group(t,b)).join('')).join('')
   const counts=new Map()
   const countPost=h=>counts.set(h,(counts.get(h)||0)+1)
@@ -364,19 +435,24 @@ const Social=(()=>{
     <div class="so-head"><div class="so-actions"><h1>구단 SNS</h1><button class="so-reload" data-so-refresh aria-label="새로 고침" ${active?'disabled':''}>${reload}</button>${model?.version?`<button class="so-reload" aria-label="SNS 설정" title="SNS 설정" data-so-settings>${svg('<path d="M10 2h4l.7 2.5 2.1.9L19 4l2 3-1.5 2 .8 2 2 .6v3l-2.4.6-.8 1.8 1 2-2.7 2-2-1.3-2 .6-.6 2H10l-.6-2.3-2-.7-2 1.1-2.2-2.4 1.1-2-.8-2.1L1.6 14v-3l2.3-.7.7-2-1-2L6 4l2 1 1.6-.6Z"/><circle cx="12" cy="12" r="3.4"/>')}</button>`:''}</div>
     ${first&&!f?`<select aria-label="소식 선택" id="so-event"><option value="">이번 시즌 전체 · ${timeline.length}건</option>
      ${timeline.map(({event:e})=>`<option value="${esc(e.key)}" ${event===e.key?'selected':''}>${fmtDate(e.date)} · ${esc(subject(e))}</option>`).join('')}</select>`:''}</div>
-    ${first?`<div class="so-mobile">${profile(first)}${directory}</div>`:''}
+    ${first?`<div class="so-mobile">${featured?`<details><summary>${model.budget?.blocked?'예산 보호 중':model.ready?'AI 반응 자동 생성':'로컬 모드'} · ${model.budget?Math.ceil(model.budget.used).toLocaleString('ko-KR')+' / '+model.budget.limit.toLocaleString('ko-KR')+'원 · ':''}계정과 사용량</summary>${profile(first)}${directory}</details>`:profile(first)+directory}</div>`:''}
+    ${Community.back()}
     ${f?`<div class="so-bio"><button class="so-back" data-so-back>← 타임라인</button><div class="so-id">${avatar(f)}<div><h2>${esc(f.name)}</h2><small>@${esc(f.handle)} · ${role(f)}</small></div></div><p>${esc(f.voice)}</p>${bio(f)}</div>`:
       `<div class="so-tabs" role="group" aria-label="소식 분류">${[['all','전체'],['club','구단'],['fans','팬'],['press','기자'],...(model?.fans.some(f=>f.role==='legend')?[['legend','레전드']]:[]),['rival','라이벌'],['moves','이적']].map(([key,label])=>`<button data-so-tab="${key}" aria-pressed="${tab===key}">${label}</button>`).join('')}</div>
       <div class="so-topics">${Object.entries(storyLabel).map(([key,name])=>`<button data-so-tab="${key}" aria-pressed="${tab===key}">${name} <b>${timeline.filter(t=>t.event.story?.kind===key).length}</b></button>`).join('')}</div>`}
     <div role="status" class="so-status ${error?'error':''}">${esc(status)}</div>
+    ${event?`<button class="so-back cm-return" data-so-back>← 이번 시즌 전체 소식</button>`:''}
+    ${feature(featured)}
+    ${first&&!event&&!author&&tab==='all'?Community.awards(embed):''}
     ${body||(!status?'<div class="empty">해당하는 게시물이 없습니다.<br><button data-so-back class="so-back">전체 소식 보기</button></div>':'')}
     ${list.length>limit?'<button class="so-more" data-so-more>이전 소식 더 보기</button>':''}</section>${rail}</div>`
   loadBadges(root)
+  Community.draw()
   root.querySelectorAll('details').forEach(d=>{if(opened.has(d.querySelector('summary')?.textContent))d.open=true})
   root.scrollTop=offset
   if(keep){
    const find=selector=>root.querySelector(selector)
-   const attr=['data-so-like','data-so-replies','data-so-refresh','data-so-more','data-so-settings','data-so-person','data-so-author','data-so-origin'].find(k=>focus.hasAttribute(k))
+   const attr=['data-so-like','data-so-replies','data-so-refresh','data-so-more','data-so-settings','data-so-person','data-so-author','data-so-origin','data-cm-seat','data-cm-all'].find(k=>focus.hasAttribute(k))
    const control=focus.id?$(focus.id):attr?find(`[${attr}="${CSS.escape(focus.getAttribute(attr))}"]`):null
    const selected=find('.so-bio [data-so-back],.so-tabs [aria-pressed=true],.so-topics [aria-pressed=true]')
    const next=control||selected||find('.so-reload')
@@ -396,6 +472,7 @@ const Social=(()=>{
    author=e.target.value;tab='all';event='';return reset()
   }
   if(e.target.id!=='so-event')return
+  away=false;expanded=false
   event=e.target.value
   tab='all';author=''
   reset()
@@ -407,11 +484,11 @@ const Social=(()=>{
   notice=''
   if(d.soSettings!=null||d.soPerson)return SocialSettings.open(model,savePreferences,d.soPerson)
   if(d.soRefresh!=null)return request()
-  if(d.soOrigin){
-   author='';tab='all';event=d.soOrigin
-   return reset()
-  }
+  if(d.cmSeat){away=d.cmSeat==='away';return paint()}
+  if(d.cmAll!=null){expanded=!expanded;return paint()}
+  if(d.soOrigin)return visit(d.soOrigin,Number(d.line)||null)
   if(d.soTab||d.soAuthor||d.soBack!=null){
+   away=false;expanded=false
    author=d.soAuthor||''
    tab=d.soTab||'all'
    if(author||d.soBack!=null||!['fans','club','all'].includes(tab))event=''
@@ -429,5 +506,5 @@ const Social=(()=>{
   }else return
   paint()
  })
- return {open,receive}
+ return {open,receive,visit}
 })()

@@ -5,7 +5,7 @@ use anyhow::{Result, ensure};
 use rusqlite::{Connection, Transaction, params};
 use serde_json::{Value, json};
 
-const LIMIT: i64 = 1_000_000_000;
+const LIMIT: i64 = 5_000_000_000;
 const RATE: i64 = 1800; // Buffered KRW/USD, including room for tax and exchange fees.
 pub(super) const MAX_OUTPUT: i64 = 3200;
 pub(super) const MAX_BYTES: usize = 48_000;

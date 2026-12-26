@@ -44,7 +44,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            active: 100,
+            active: accounts::FAN_COUNT as u8,
             people: 12,
             depth: 3,
             rivals: 15,
@@ -97,7 +97,7 @@ pub(super) fn chelsea(save: &Snapshot) -> bool {
 impl Settings {
     fn validate(&self) -> Result<()> {
         ensure!(
-            self.active <= 100
+            usize::from(self.active) <= accounts::FAN_COUNT
                 && self.people <= 30
                 && self.depth <= 5
                 && self.rivals <= 50

@@ -19,7 +19,7 @@ const page=read('index.html').replace('/*STYLE*/',read('style.css'))
   .replace('/*RECORDS*/',read('records.js')).replace('/*RECORDS_VIEW*/',read('records-view.js'))
   .replace('/*RECORDS_STYLE*/',read('records.css'))
   .replace('/*TRAINING_STYLE*/',read('training.css')).replace('/*TRAINING*/',read('training.js'))
-  .replace('/*SOCIAL_STYLE*/',read('social.css')).replace('/*SOCIAL*/',read('social-settings.js')+'\n'+read('social.js'))
+  .replace('/*SOCIAL_STYLE*/',read('social.css')+'\n'+read('community.css')).replace('/*SOCIAL*/',read('social-settings.js')+'\n'+read('community.js')+'\n'+read('social.js'))
   .replace('/*WORLD_TRAINING*/',read('world-training.js'))
   .replace('/*WORLD_DRILLS*/',read('world-drills.js'))
   .replace('/*WORLD_BRIDGE*/',read('world-bridge.js'))
@@ -2648,5 +2648,73 @@ test('SNS preferences, published votes, legend replies and quotes stay scoped to
  assert.equal(await el('.sp-dialog').count(),0)
  assert.match(await el('.so-stream .so-post').last().innerText(),/존 테리/)
  assert.equal(await el('.so-stream t').count(),0)
+ assert.deepEqual(errors,[])
+})
+test('Community links match, stands, originals and player opinion across read-only refreshes',async t=>{
+ const browser=await chromium.launch({executablePath:process.env.QA_BROWSER||undefined})
+ t.after(()=>browser.close())
+ const p=await browser.newPage({viewport:{width:1280,height:900},offline:true})
+ const errors=[]
+ p.on('pageerror',e=>errors.push(e.message))
+ p.setDefaultTimeout(5000)
+ await p.setContent(page)
+ const data=snapshot(2),g=data.save.history.matches[0]
+ Object.assign(data.save,{imported_unix_ms:333,source:'test.fm',club_id:1})
+ g.sides[0].score=4;g.id=30;g.sides[1].name='노팅엄';g.sides[0].name='첼시'
+ const key=g.date+'-m-30-2-4-1'
+ const topic={uid:1,name:'푸스코',title:'푸스코, 전반에 벌써 교체?',fact:'13′·22′ 득점 → 28′ 교체 아웃 → 33′ 노팅엄 득점',before:'09.18 아스날전 · 20′ 득점 → 38′ 교체'}
+ const fans=[['paperplane','종이 전술판'],['rotationlab','두 팀 만들기'],['deckchair','접이식 의자']].map(([handle,name])=>({name,handle,role:'fan',voice:'경기를 보고 얘기합니다.'}))
+ const posts=['푸스코는 해트트릭 하려면 몇 분 안에 해야 됨?','다음 경기를 생각하면 일찍 빼는 쪽에 한 표요.','그래도 한 골 더 넣을 수 있었을 텐데.'].map((text,i)=>({author:fans[i].handle,text,parent:i===1?0:null}))
+ const q={author:'paperplane',name:'종이 전술판',id:2,event:key,date:g.date,text:posts[0].text}
+ const old={...q,event:'prior',id:1,date:'2024-02-11',text:'다음에는 푸스코가 선발일 거야.'}
+ const community={revision:333,events:{[key]:{fixture:30,topic:topic.title,fact:topic.fact}},players:{1:{name:'가나다',support:['paperplane',3,q],games:[1,2,3].map(()=>({date:g.date,summary:'노팅엄전',subject:'기용',counts:[3,1,2],quote:q}))}},disputes:{paperplane:{rotationlab:4}},awards:{2023:[{title:'가장 뜻밖의 적중',quote:old}]}}
+ const card={fixture:30,official:true,topics:[topic,{title:'압달라, 이번엔 벤치',fact:'직전 공식전 2골 2도움 → 선발 제외 · 74′ 투입'}],
+   visitors:[{handle:'stand_team2_1',name:'노팅엄 목도리',text:'결국 빼 준 건 저쪽 벤치네.'},{handle:'stand_team2_2',name:'노팅엄 동네 펍',text:'우리가 한 골 넣었을 때는 정말 좋았는데.',parent:0}],
+   opinions:[1,-1,0].map((stance,index)=>({stance,index,up:48,turnout:74})),popular:true,primary:0,meme:'compare'}
+ const feed={version:5,fans,community,ready:false,budget:{limit:5000,used:280,rate:1700},threads:[{event:{key,date:g.date,club:'첼시',game:{home:false,opponent:'노팅엄',competition:'프리미어 리그',scored:4,conceded:1},players:[]},edition:{community:card},local:{caption:'노팅엄 원정에서 승리했습니다.',posts}}]}
+ await p.evaluate(({data,community})=>{
+   window.chrome??={};window.sent=[];window.chrome.webview={postMessage:v=>window.sent.push(v)}
+   receive(data);receive({community:{...community,revision:300}})
+ },{data,community})
+ const el=s=>p.locator(s)
+ const reply=async social=>p.evaluate(v=>receive(v),{social})
+ assert.equal(await el('#cm-match button').count(),0)
+ await p.evaluate(community=>receive({community}),community)
+ await el('#cm-match button').click()
+ await reply({...feed,id:1})
+ assert.match(await el('.cm-feature').innerText(),/인기글 · 추천 48/)
+ assert.equal(await el('.so-stream').getByText(posts[0].text,{exact:true}).count(),1)
+ await el('[data-cm-all]').click()
+ assert.equal(await el('.cm-feature .so-post').count(),3)
+ await el('[data-cm-return]').click()
+ assert.ok(await el('#cm-match button').isVisible())
+ await el('[data-page=social]').click()
+ await reply({...feed,id:2})
+ await el('[data-so-back]').first().click()
+ assert.ok(await el('#cm-meme').evaluate(c=>c.getContext('2d').getImageData(1,1,1,1).data[3]===255))
+ if(process.env.SNS_SCREENSHOTS)await p.screenshot({path:'qa/community-screen.png'})
+ await el('[data-cm-seat=away]').click()
+ assert.match(await el('.cm-feature').innerText(),/노팅엄 목도리/)
+ assert.equal(await el('.cm-feature .cm-guest').count(),2)
+ assert.equal(await el('.so-stream').getByText(posts[0].text,{exact:true}).count(),0)
+ await p.setViewportSize({width:390,height:820})
+ if(process.env.SNS_SCREENSHOTS)await p.screenshot({path:'qa/community-mobile.png'})
+ assert.ok(await el('.so-wrap').evaluate(n=>n.scrollWidth<=n.clientWidth+1))
+ await el('[data-cm-seat=home]').click()
+ await el('.cm-awards summary').click()
+ await el('.cm-awards [data-so-origin]').click()
+ const requests=()=>p.evaluate(()=>window.sent.filter(s=>s.social))
+ assert.deepEqual((await requests()).at(-1),{social:'original',revision:333,id:3,event:'prior',branch:5,line:1})
+ await reply({id:3,version:5,original:{event:{key:'prior',date:old.date,club:'첼시',sessions:[],players:[]},local:{caption:'훈련',posts:[old]}}})
+ assert.match(await el('.so-stream').innerText(),/푸스코가 선발/)
+ await p.setViewportSize({width:1280,height:900})
+ await el('[data-page=players]').click()
+ await el('[data-profile]').filter({hasText:'가나다'}).click()
+ assert.equal(await el('.cm-player .cm-bar').count(),3)
+ await el('.cm-player .cm-link').first().click()
+ await reply({...feed,id:4})
+ await el('[data-cm-return]').click()
+ assert.match(await el('.cm-player').innerText(),/가장 자주 지지/)
+ assert.deepEqual((await requests()).map(v=>v.social),['feed','feed','original','feed'])
  assert.deepEqual(errors,[])
 })

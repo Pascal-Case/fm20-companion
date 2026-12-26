@@ -58,6 +58,8 @@
 !/web/social.css
 !/web/social.js
 !/web/social-settings.js
+!/web/community.js
+!/web/community.css
 !/tests/
 /tests/*
 !/tests/analysis.test.cjs

@@ -118,6 +118,7 @@ function rememberMatch(){
 function receive(v){
  if('kit_studio' in v)return KitStudio.receive(v.kit_studio)
  if('world' in v)return World.assets(v.world)
+ if('community' in v)return Community.receive(v.community)
  if('social' in v)return Social.receive(v.social)
  if('face_revision' in v)return Faces.receive(v)
  if(v.roster_busy){rosterAction='busy';updateRosterNotice();return}
@@ -276,6 +277,7 @@ const Faces=(()=>{
    pending.clear()
    for(const el of document.querySelectorAll('fm-face'))el.paint()
    World.refreshFaces()
+   if(page==='social')Community.draw()
    if(page==='players'){
     const option=$('group').querySelector('[value=faces]')
     if(option)option.hidden=!Faces.available()
@@ -464,7 +466,7 @@ function matchDetail(){
  const formGuide=view.recent.slice(0,5).reverse()
  const formStrip=`<span class="form-strip" aria-hidden="true">${formGuide.map(outcome).join('')}</span>`
  $('detail').insertAdjacentHTML('beforeend',`
- ${Stands.result(f)}
+ ${Stands.result(f)}${Community.match(f)}
  <div class="tabs" role="group" aria-label="경기 상세">${tabs.map(([id,label])=>`<button data-detail="${id}" aria-controls="sheet">${label}${id==='form'?formStrip:''}</button>`).join('')}
  ${goals.length?`<button id="toggleGoals" aria-expanded="${showGoals}" aria-controls="scorers">득점자</button>`:''}
  <button class="skip" id="toSelection">선택한 경기로 이동</button>
@@ -871,6 +873,7 @@ function infoPlayer(){
  ${Object.entries(p.html).filter(([k])=>!['이름','포지션','국적','나이'].includes(k)).map(([k,v])=>line(esc(k),esc(v||'—'))).join('')}`:'<p class="muted">세이브에서 새로 확인한 선수입니다.</p>'}`:''}
  ${line('선수 ID',num(p.uid))}</div>`
  RecordsView.player($('player'),p,view.history,Season.startMonth())
+ Community.player($('player'),p)
  updateTrend()
 }
 
@@ -1059,6 +1062,7 @@ function leaveSeasonMatch(){
  setScope(from.pinned)
 }
 function navigate(next){
+ if(page==='social'&&next!=='social')Community.clear()
  Rematch.close(false)
  if(next==='source'&&page!=='source')sourceOrigin=page
  if(page==='match')rememberMatch()

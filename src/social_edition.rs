@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS social_late(scope TEXT,event TEXT,body TEXT,PRIMARY K
 
 #[derive(Default)]
 pub(super) struct Context<'a> {
+    pub snapshot: Option<&'a Snapshot>,
     pub version: i64,
     pub games: Vec<&'a Fixture>,
     pub blues: bool,
@@ -31,6 +32,7 @@ impl<'a> Context<'a> {
             .filter(|f| f.us < 2 && f.sides[f.us].id == club && f.date.as_str() <= today)
             .collect();
         Self {
+            snapshot: Some(s),
             games,
             version,
             blues: settings::chelsea(s),
@@ -63,6 +65,8 @@ pub(super) struct Quote {
 }
 #[derive(Serialize, Deserialize, Default)]
 pub(super) struct Edition {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub community: Option<community::Card>,
     pub version: i64,
     pub names: BTreeMap<String, String>,
     pub voices: BTreeMap<String, String>,
@@ -408,6 +412,18 @@ impl Desk<'_> {
         Ok(None)
     }
 
+    pub(super) fn size(&self, e: &Event) -> usize {
+        let mut size = usize::from(self.cfg.people).min(self.cfg.pool().len());
+        match self.cfg.frequency(e) {
+            0 => 0,
+            2 if !major(e) => {
+                size -= size / 4;
+                size
+            }
+            _ => size,
+        }
+    }
+
     pub fn compose(
         &self,
         t: &mut Thread,
@@ -430,6 +446,15 @@ impl Desk<'_> {
         };
         let seed = hash(&e.key);
         let mut pool = cfg.pool();
+        let fixture = match_topics::fixture(self.ctx, e).filter(|_| !compact);
+        let topics = fixture
+            .map(|f| match_topics::select(self.ctx, f, prior, ballot))
+            .unwrap_or_default();
+        let returning_fans = if let Some(topic) = topics.first() {
+            supporters_log::regulars(self, topic, e)?
+        } else {
+            Vec::new()
+        };
         let mut speakers = pool
             .iter()
             .copied()
@@ -478,12 +503,29 @@ impl Desk<'_> {
                 0
             } else if partner.as_deref() == Some(f.handle) {
                 1
-            } else if focus {
+            } else if focus
+                || topics.first().is_some_and(|topic| {
+                    pref.is_some_and(|p| {
+                        !p.interest.trim().is_empty()
+                            && topic
+                                .name
+                                .to_lowercase()
+                                .contains(&p.interest.trim().to_lowercase())
+                    })
+                })
+            {
                 2
-            } else if pref.is_some_and(|p| p.often) {
+            } else if returning_fans.iter().any(|id| id == f.handle) {
                 3
-            } else {
+            } else if pref.is_some_and(|p| p.often) {
                 4
+            } else if topics
+                .first()
+                .is_some_and(|topic| topic.interest().iter().any(|kw| cfg.voice(f).contains(kw)))
+            {
+                5
+            } else {
+                6
             };
             let recent = prior
                 .iter()
@@ -495,23 +537,21 @@ impl Desk<'_> {
             let repeat = previous
                 .is_some_and(|t| t.local.posts.first().is_some_and(|p| p.author == f.handle));
             (
-                if repeat && main > 1 { 6 } else { main },
+                if repeat && main > 1 { 7 } else { main },
                 recent,
                 hash(&format!("{}-{}", f.handle, seed)),
             )
         };
         speakers.sort_by_key(rank);
         pool.sort_by_key(rank);
-        let mut size = usize::from(cfg.people);
-        let freq = cfg.frequency(e);
-        if freq == 2 && !major(e) {
-            size -= size / 4
-        }
-        if freq == 3 && cfg.arguments > 0 {
+        let size = if compact { 0 } else { self.size(e) };
+        let guests = if fixture.is_some() {
+            community::guest_count(cfg, size)
+        } else {
+            0
+        };
+        if cfg.frequency(e) == 3 && cfg.arguments > 0 {
             ed.arguments = ed.arguments.saturating_add(25).min(100)
-        }
-        if compact || freq == 0 {
-            size = 0
         }
         let nr = (size * usize::from(cfg.rivals) + 50) / 100;
         let visitors: Vec<_> = pool
@@ -520,7 +560,7 @@ impl Desk<'_> {
             .filter(|f| f.role == "rival")
             .take(nr)
             .collect();
-        speakers.truncate(size.saturating_sub(visitors.len()));
+        speakers.truncate(size.saturating_sub(visitors.len() + guests));
         let panel = if self.ctx.blues && !compact {
             panel(e, cfg, prior)
         } else {
@@ -779,6 +819,11 @@ impl Desk<'_> {
                 keep.push(post)
             }
             t.local.posts = keep;
+        }
+        if let Some(f) = fixture {
+            ed.community = Some(community::compose(
+                self, t, f, topics, &speakers, prior, ballot,
+            )?);
         }
         t.edition = Some(ed);
         Ok(())

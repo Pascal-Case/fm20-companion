@@ -97,7 +97,7 @@ fn scoreboard(f: &Fixture) -> bool {
         })
 }
 
-fn scorers(f: &Fixture) -> Option<Scorers> {
+pub(crate) fn scorers(f: &Fixture) -> Option<Scorers> {
     let mut ids = HashSet::new();
     if !scoreboard(f)
         || f.lineup.iter().filter(|p| p.started).count() != 11

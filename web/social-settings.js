@@ -36,7 +36,7 @@ const SocialSettings=(()=>{
   if(section==='feed')return `${Object.entries({matches:'경기',training:'훈련',moves:'선수 이동',lineup:'예상 선발',pressure:'감독 여론',rumours:'이적설',memes:'팬 밈'}).map(([k,v])=>choices(k,v,['끔','주요 사건','보통','자주'])).join('')}
    <h3>여러 경기를 건너뛴 경우</h3>${choices('catchup','복귀 방식',['경기별 반응','주요 경기만 자세히','기간 요약'])}
    ${toggle('catchup_ai','누락 기간 AI 반응','이전에 공개한 투표와 공약은 로컬에서 판정합니다.')}`
-  return `${range('active','활동 팬 상한',100,'명')}${range('people','소식당 팬 상한',30,'명')}${range('depth','답글 깊이',5,'단계')}
+  return `${range('active','활동 팬 상한',160,'명')}${range('people','소식당 팬 상한',30,'명')}${range('depth','답글 깊이',5,'단계')}
     ${range('rivals','라이벌 비중',50,'%')}${range('arguments','팬 간 설전',100,'%')}${range('recall','과거 발언 회상',100,'%')}
     ${rows.some(f=>f.role==='legend')?choices('legends','첼시 레전드',['끔','큰 경기만','경기마다'],'가상 해설 계정 20명 중 상황에 맞춰 출연'):''}
     ${toggle('second','주요 경기 AI 인용 대화','첫 AI 글을 보고 다시 답합니다. 경기당 유료 요청이 최대 1회 추가됩니다.')}`
@@ -46,6 +46,13 @@ const SocialSettings=(()=>{
   const body=dialog.querySelector('.sp-body')
   body.innerHTML=content()
   body.scrollTop=0
+ }
+ function close(){
+  const node=dialog
+  if(!node)return
+  dialog=null;submit=null
+  node.close()
+  node.remove()
  }
  function open(model,save,accountId){
   if(dialog)return
@@ -60,10 +67,10 @@ const SocialSettings=(()=>{
     <button type="button" data-sp-close>취소</button><button class="sp-save" type="submit">저장</button></footer></form>`
   document.body.append(dialog)
   paint()
-  dialog.addEventListener('close',()=>{dialog?.remove();dialog=null;submit=null},{once:true})
+  dialog.addEventListener('close',e=>{if(dialog===e.target)close()},{once:true})
   dialog.addEventListener('click',e=>{
    const d=e.target.dataset
-   if(d.spClose!=null)return dialog.close()
+   if(d.spClose!=null)return close()
    if(d.spTab){section=d.spTab;paint();dialog.querySelector('[aria-pressed=true]').focus()}
    if(d.spReset!=null){delete draft.accounts[account];paint()}
   })
@@ -97,5 +104,5 @@ const SocialSettings=(()=>{
   dialog.querySelector('fieldset').disabled=busy
   dialog.querySelectorAll('.sp-nav button').forEach(b=>b.disabled=busy)
  }
- return {open,state,close:()=>dialog?.close()}
+ return {open,state,close}
 })()

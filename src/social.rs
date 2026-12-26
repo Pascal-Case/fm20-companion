@@ -11,8 +11,12 @@ use std::{path::Path, sync::mpsc};
 mod activity;
 #[path = "social_ai.rs"]
 mod ai;
+#[path = "social_community.rs"]
+mod community;
 #[path = "social_edition.rs"]
 mod edition;
+#[path = "social_match.rs"]
+mod match_topics;
 #[path = "social_moves.rs"]
 mod moves;
 #[path = "social_polls.rs"]
@@ -21,6 +25,8 @@ mod polls;
 mod replies;
 #[path = "social_settings.rs"]
 mod settings;
+#[path = "social_supporters.rs"]
+mod supporters_log;
 
 #[cfg(test)]
 #[path = "social_tests.rs"]
@@ -33,6 +39,13 @@ pub enum Request {
         id: u32,
         revision: u64,
     },
+    Original {
+        id: u32,
+        revision: u64,
+        branch: i64,
+        event: String,
+        line: Option<i64>,
+    },
     Preferences {
         id: u32,
         revision: u64,
@@ -44,7 +57,7 @@ pub enum Request {
 impl Request {
     pub fn id(&self) -> u32 {
         match self {
-            Self::Feed { id, .. } | Self::Preferences { id, .. } => *id,
+            Self::Feed { id, .. } | Self::Original { id, .. } | Self::Preferences { id, .. } => *id,
         }
     }
 }
@@ -634,6 +647,7 @@ fn publish_events(
     budget::init(&tx)?;
     series::import(&tx, scope)?;
     tx.execute_batch(edition::SCHEMA)?;
+    tx.execute_batch(supporters_log::SCHEMA)?;
     let cfg = settings::load(&tx, scope)?;
     let desk = edition::Desk {
         db: &tx,
@@ -650,16 +664,7 @@ fn publish_events(
         }
     }
     let outcomes = polls::close(&tx, scope, ctx, today)?;
-    let mut threads = Vec::<Thread>::new();
-    {
-        let mut select = tx.prepare(
-            "SELECT body FROM threads WHERE scope=? AND date<=? ORDER BY event DESC LIMIT 360",
-        )?;
-        for row in select.query_map([scope, today], |r| r.get::<_, String>(0))? {
-            threads.push(serde_json::from_str(&row?)?);
-        }
-    }
-    threads.reverse();
+    let mut threads = load_threads(&tx, scope, today)?;
     // Index legacy lines once, without inferring when they were published.
     let mut missing=tx.prepare("SELECT body FROM threads t WHERE scope=? AND date<=? AND NOT EXISTS(SELECT 1 FROM social_lines l WHERE l.scope=t.scope AND l.event=t.event) AND json_array_length(body,'$.local.posts')>0")?;
     for row in missing.query_map(params![scope, today], |r| r.get::<_, String>(0))? {
@@ -794,6 +799,7 @@ fn publish_events(
             polls::store(&tx, scope, &p)?;
         }
         edition::index(&tx, scope, &thread, ctx.version)?;
+        supporters_log::record(&desk, &thread)?;
         if auto {
             tx.execute(
                 "INSERT INTO social_jobs(scope,event,state) VALUES (?,?,'pending')",
@@ -802,6 +808,9 @@ fn publish_events(
         }
         threads.push(thread);
         threads.sort_by(|a, b| a.event.key.cmp(&b.event.key));
+    }
+    if ctx.version > 0 {
+        supporters_log::close_seasons(&tx, scope, today)?;
     }
     tx.commit()?;
     Ok(threads)
@@ -826,14 +835,34 @@ fn handle(dir: &Path, job: Request) -> Result<Value> {
         .snapshot
         .context("저장된 경기와 훈련 자료가 필요합니다.")?;
     let revision = match &job {
-        Request::Feed { revision, .. } | Request::Preferences { revision, .. } => *revision,
+        Request::Feed { revision, .. }
+        | Request::Original { revision, .. }
+        | Request::Preferences { revision, .. } => *revision,
     };
     ensure!(
         revision == save.imported_unix_ms,
         "저장본이 바뀌었습니다. SNS를 새로 고쳐 주세요."
     );
     match job {
-        Request::Feed { .. } => feed(dir, &save, None),
+        Request::Feed { .. } => {
+            let feed = reader(dir, &save, None)?;
+            view(dir, &save, feed, ai::key(dir).is_some())
+        }
+        Request::Original {
+            branch,
+            event,
+            line,
+            ..
+        } => {
+            let feed = reader(dir, &save, Some(branch))?;
+            original(
+                &feed,
+                &event,
+                line,
+                &iso(save.year, save.day_code).context("날짜 오류")?,
+                branch,
+            )
+        }
         Request::Preferences {
             branch, settings, ..
         } => settings::write(dir, &save, branch, &settings),
@@ -887,6 +916,77 @@ struct Timeline {
     scope: String,
     start: String,
     threads: Vec<Thread>,
+}
+
+fn load_threads(db: &Connection, scope: &str, today: &str) -> Result<Vec<Thread>> {
+    let mut select = db.prepare(
+        "SELECT body FROM threads WHERE scope=? AND date<=? ORDER BY event DESC LIMIT 360",
+    )?;
+    let mut threads = Vec::new();
+    for row in select.query_map([scope, today], |r| r.get::<_, String>(0))? {
+        threads.push(serde_json::from_str(&row?)?);
+    }
+    threads.reverse();
+    Ok(threads)
+}
+
+// Opening the dashboard or following an old quotation must never enqueue a job.
+fn reader(dir: &Path, save: &Snapshot, branch: Option<i64>) -> Result<Timeline> {
+    let club = save
+        .club_id
+        .or_else(|| save.history.as_ref().map(|h| h.team_id))
+        .filter(|&c| c != 0)
+        .context("구단을 확인할 수 없습니다.")?;
+    let today = iso(save.year, save.day_code).context("날짜 오류")?;
+    let (scope, version) = crate::terraces::archive_version(dir, save)?
+        .unwrap_or_else(|| (series::scope(club, &save.source), 0));
+    if let Some(b) = branch {
+        ensure!(b > 0 && b == version, "현재 경력의 원문만 열 수 있습니다.")
+    }
+    let db = Connection::open_with_flags(
+        dir.join("social.sqlite3"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .context("경기 소식을 수집 중입니다.")?;
+    db.execute_batch("BEGIN")?;
+    let threads = if branch.is_none() {
+        load_threads(&db, &scope, &today)?
+    } else {
+        vec![]
+    };
+    Ok(Timeline {
+        db,
+        scope,
+        start: season_start(save, &today),
+        threads,
+    })
+}
+
+fn original(
+    feed: &Timeline,
+    event: &str,
+    line: Option<i64>,
+    today: &str,
+    branch: i64,
+) -> Result<Value> {
+    ensure!(
+        !event.is_empty() && event.len() <= 512,
+        "잘못된 게시물입니다."
+    );
+    let body:String=feed.db.query_row("SELECT body FROM threads WHERE scope=?1 AND event=?2 AND date<=?3
+        AND (?4 IS NULL OR EXISTS(SELECT 1 FROM social_lines WHERE scope=?1 AND event=?2 AND id=?4 AND day<=?3 AND version<=?5))",
+        params![feed.scope,event,today,line,branch],|r|r.get(0)).context("현재 경력에서 원문을 찾지 못했습니다.")?;
+    let t: Thread = serde_json::from_str(&body)?;
+    ensure!(
+        t.event.key == event
+            && t.event.date.as_str() <= today
+            && !t
+                .edition
+                .as_ref()
+                .is_some_and(|e| e.muted || e.version > branch),
+        "열 수 없는 원문입니다."
+    );
+    Ok(json!({"original":t,"version":branch}))
 }
 
 fn timeline(dir: &Path, save: &Snapshot, queue: bool) -> Result<Timeline> {
@@ -1057,7 +1157,6 @@ pub fn watch(dir: &Path, results: mpsc::Sender<Value>) -> mpsc::SyncSender<()> {
     let (tx, jobs) = mpsc::sync_channel(1);
     std::thread::spawn(move || {
         let mut first = true;
-        let mut changed = false;
         for () in jobs {
             let Some(save) = Sources::open(&dir).snapshot else {
                 continue;
@@ -1066,32 +1165,24 @@ pub fn watch(dir: &Path, results: mpsc::Sender<Value>) -> mpsc::SyncSender<()> {
             let key = ai::key(&dir);
             let result = timeline(&dir, &save, key.is_some()).and_then(|mut feed| {
                 if first {
-                    changed = feed.db.execute(
+                    feed.db.execute(
                         "UPDATE social_jobs SET state='failed',error=? WHERE state='running'",
                         ["이전 요청이 중단되어 중복 결제를 막기 위해 재요청하지 않았습니다."],
-                    )? > 0;
+                    )?;
                     feed.db.execute("UPDATE social_replies SET state='failed',error='중단된 인용 요청' WHERE state='running'",[])?;
                     first = false;
                 }
                 let notify = || results.send(json!({"social":{"updated":revision}})).is_ok();
-                // Another save may have arrived during the preceding API call.
-                // Refresh its feed too, in case it ignored the older notification.
-                if changed {
-                    notify();
-                    changed = false;
+                if let Some(today)=iso(save.year,save.day_code)
+                    && let Some((scope,_))=crate::terraces::archive_version(&dir,&save)?
+                    && scope==feed.scope
+                    && let Ok(stats)=supporters_log::report(&feed.db,&scope,&today,&save){
+                    let _=results.send(json!({"community":stats}));
                 }
+                notify();
                 if let Some(key) = key {
-                    feed.run_pending(
-                        |t, prior| ai::generate(&key, t, prior),
-                        || {
-                            changed = true;
-                            notify()
-                        },Some((&dir,revision)),
-                    )?;
-                    feed.follow_up(|t,prior,q|ai::request(&key,t,prior,Some(q)),||replies::current(&dir,revision),||{
-                        changed=true;
-                        notify()
-                    })?;
+                    feed.run_pending(|t,prior|ai::generate(&key,t,prior),notify,Some((&dir,revision)))?;
+                    feed.follow_up(|t,prior,q|ai::request(&key,t,prior,Some(q)),||replies::current(&dir,revision),notify)?;
                 }
                 Ok(())
             });
@@ -1136,11 +1227,22 @@ fn feed(dir: &Path, save: &Snapshot, generate: Option<String>) -> Result<Value> 
                 .context("AI 반응을 저장하지 못했습니다. 요청 비용이 발생했을 수 있습니다.")?;
         }
     }
+    view(dir, save, feed, key.is_some())
+}
+
+fn view(dir: &Path, save: &Snapshot, mut feed: Timeline, ready: bool) -> Result<Value> {
     let jobs = feed.jobs()?;
     let budget = budget::summary(&feed.db, &feed.start)?;
     let cfg = settings::load(&feed.db, &feed.scope)?;
-    let version = crate::terraces::archive_version(dir, save)?.map(|x| x.1);
+    let version = crate::terraces::archive_version(dir, save)?
+        .filter(|(scope, _)| *scope == feed.scope)
+        .map(|x| x.1);
     let today = iso(save.year, save.day_code).context("날짜 오류")?;
+    let community = if version.is_some() {
+        supporters_log::report(&feed.db, &feed.scope, &today, save)?
+    } else {
+        Value::Null
+    };
     let analytics = polls::report(&feed.db, &feed.scope, &today)?;
     let profiles = cfg.profiles(settings::chelsea(save));
     let activity = activity::report(&feed.db, &feed.scope, &today, &feed.threads, &cfg)?;
@@ -1148,6 +1250,6 @@ fn feed(dir: &Path, save: &Snapshot, generate: Option<String>) -> Result<Value> 
         .retain(|t| t.event.date >= feed.start && !t.edition.as_ref().is_some_and(|d| d.muted));
     feed.threads.reverse();
     Ok(
-        json!({"threads":feed.threads,"jobs":jobs,"fans":profiles,"settings":cfg,"version":version,"analytics":analytics,"activity":activity,"budget":budget,"ready":key.is_some(),"model":ai::MODEL,"start":feed.start}),
+        json!({"threads":feed.threads,"jobs":jobs,"fans":profiles,"settings":cfg,"version":version,"analytics":analytics,"activity":activity,"budget":budget,"community":community,"ready":ready,"model":ai::MODEL,"start":feed.start}),
     )
 }

@@ -307,20 +307,20 @@ fn automatic_feed_works_without_a_webview_and_does_not_lock_during_generation() 
 fn newsroom_profiles_lineups_rumours_and_pressure_are_grounded() -> Result<()> {
     let profiles = accounts::profiles();
     let n = |role: &str| profiles.iter().filter(|p| p["role"] == role).count();
-    assert_eq!((n("fan") + n("rival"), n("rival"), n("press")), (100, 8, 4));
+    assert_eq!((n("fan") + n("rival"), n("rival"), n("press")), (160, 8, 4));
     assert_eq!(
         FANS.iter()
             .map(|f| f.handle)
             .collect::<std::collections::HashSet<_>>()
             .len(),
-        124
+        184
     );
     assert_eq!(
         FANS.iter()
             .map(|f| f.voice)
             .collect::<std::collections::HashSet<_>>()
             .len(),
-        124
+        184
     );
     assert_eq!(news::mood(&['L', 'D', 'L', 'W', 'L']), news::Mood::Out);
     assert_eq!(news::mood(&['W', 'L', 'L']), news::Mood::Divided);
@@ -521,7 +521,7 @@ fn spending_cap_stops_before_network_and_resets_in_july() -> Result<()> {
     let items = events(&snapshot(), 1, "2025-07-19", "2025-07-07");
     let threads = archive(&mut db, "test", "2025-07-07", vec![items[0].clone()], true)?;
     db.execute(
-        "INSERT INTO social_spend(season,amount,settled) VALUES (2025,999000000,1)",
+        "INSERT INTO social_spend(season,amount,settled) VALUES (2025,4999000000,1)",
         [],
     )?;
     let mut f = Timeline {
@@ -636,13 +636,14 @@ fn polls_require_earlier_publication_and_use_unambiguous_full_lineup() -> Result
         version: 5,
         blues: true,
         games: vec![],
+        ..Default::default()
     };
     let a = publish_events(&mut db, "a", day, vec![e.clone()], false, &open)?;
     let orig = &a[0].local.posts;
     assert_eq!(orig.len(), 2);
     let raw: String = db.query_row("SELECT body FROM social_polls", [], |r| r.get(0))?;
     let p: polls::Ballot = serde_json::from_str(&raw)?;
-    assert!(p.votes.len() <= 92 && p.votes.len() > 2);
+    assert!(p.votes.len() <= 152 && p.votes.len() > 2);
     assert!(
         p.votes
             .keys()
@@ -672,6 +673,7 @@ fn polls_require_earlier_publication_and_use_unambiguous_full_lineup() -> Result
         version: 6,
         blues: true,
         games: vec![&f],
+        ..Default::default()
     };
     let b = publish_events(&mut db, "a", day, vec![e.clone(), g.clone()], false, &later)?;
     let result = b.iter().find(|t| t.event.game.is_some()).unwrap();
@@ -698,6 +700,7 @@ fn polls_require_earlier_publication_and_use_unambiguous_full_lineup() -> Result
         version: 7,
         blues: true,
         games: vec![&f, &f],
+        ..Default::default()
     };
     publish_events(&mut db, "unknown", day, vec![g.clone()], false, &dual)?;
     assert!(polls::report(&db, "unknown", day)?["polls"][&g.key].is_null());
@@ -712,6 +715,7 @@ fn preferences_are_scoped_do_not_bill_and_leave_old_posts_intact() -> Result<()>
         version: 7,
         blues: true,
         games: vec![&f],
+        ..Default::default()
     };
     let g = Event::fixture(&f);
     let before = publish_events(&mut db, "old", &g.date, vec![g.clone()], false, &ctx)?;
@@ -731,7 +735,7 @@ fn preferences_are_scoped_do_not_bill_and_leave_old_posts_intact() -> Result<()>
             .count(),
         20
     );
-    assert_eq!(cfg.profiles(false).len(), 104);
+    assert_eq!(cfg.profiles(false).len(), 164);
     cfg.active = 0;
     cfg.legends = 0;
     cfg.accounts.insert(
@@ -748,7 +752,7 @@ fn preferences_are_scoped_do_not_bill_and_leave_old_posts_intact() -> Result<()>
     )?;
     let after = publish_events(&mut db, "old", &g.date, vec![g.clone()], true, &ctx)?;
     assert_eq!(before, serde_json::to_value(after)?);
-    assert_eq!(settings::load(&db, "other")?.active, 100);
+    assert_eq!(settings::load(&db, "other")?.active, 160);
     let mut next = g.clone();
     next.key.push_str("-new");
     let b = publish_events(&mut db, "old", &g.date, vec![next], true, &ctx)?;
@@ -778,6 +782,7 @@ fn optional_second_request_is_bounded_and_quotes_a_saved_line() -> Result<()> {
         version: 1,
         blues: true,
         games: vec![&f],
+        ..Default::default()
     };
     db.execute_batch(
         "CREATE TABLE social_settings(scope TEXT PRIMARY KEY,body TEXT NOT NULL);
@@ -991,6 +996,10 @@ fn copied_career_preserves_publications_and_paid_usage() -> Result<()> {
     println!("SNS-COPY {count} threads, {paid} cost records");
     for _ in 0..3 {
         let feed = timeline(&dir, &s, true)?;
+        let readonly = reader(&dir, &s, None)?;
+        ensure!(readonly.db.is_readonly("main")?, "dashboard writable");
+        let model = view(&dir, &s, readonly, false)?;
+        assert_eq!(model["budget"]["limit"], 5000);
         let today = iso(s.year, s.day_code).unwrap();
         activity::report(
             &feed.db,
@@ -1027,6 +1036,362 @@ fn copied_career_preserves_publications_and_paid_usage() -> Result<()> {
     );
     std::fs::remove_dir_all(dir)?;
     Ok(())
+}
+#[test]
+fn minority_spotlight_requires_a_published_exact_pick_and_closes_once() -> Result<()> {
+    let (preview, mut f) = lineup_case();
+    let mut db = Connection::open_in_memory()?;
+    let mut ctx = edition::Context {
+        version: 1,
+        ..Default::default()
+    };
+    let threads = publish_events(&mut db, "x", &f.date, vec![preview.clone()], false, &ctx)?;
+    let raw: String = db.query_row("SELECT body FROM social_polls", [], |r| r.get(0))?;
+    let mut ballot: polls::Ballot = serde_json::from_str(&raw)?;
+    let post = threads[0]
+        .local
+        .posts
+        .iter()
+        .find(|p| ballot.votes[&p.author] < 2)
+        .unwrap();
+    let answer = ballot.votes[&post.author];
+    if answer == 1 {
+        f.lineup[0].started = false;
+        f.lineup[11].started = true;
+        f.lineup[11].starting_slot = Some("S1".into());
+    }
+    // Synthetic turnout, including just one correct public pick.
+    for (h, v) in &mut ballot.votes {
+        *v = if h == &post.author {
+            answer
+        } else {
+            1 - answer
+        };
+    }
+    db.execute(
+        "UPDATE social_polls SET body=?",
+        [serde_json::to_string(&ballot)?],
+    )?;
+    ctx.version = 2;
+    ctx.games.push(&f);
+    let result = publish_events(&mut db, "x", &f.date, vec![Event::fixture(&f)], false, &ctx)?;
+    let t = result.iter().find(|t| t.event.game.is_some()).unwrap();
+    let card = t.edition.as_ref().unwrap().community.as_ref().unwrap();
+    let hit = card.minority.unwrap();
+    assert_eq!(t.local.posts[hit].quote.as_ref().unwrap().text, post.text);
+    assert_eq!(card.meme.as_deref(), Some("poll"));
+    let q = t.local.posts[hit].quote.as_ref().unwrap();
+    let mut resolved = ballot;
+    resolved.result = resolved.score(&f);
+    resolved.votes = resolved.votes.into_iter().take(9).collect();
+    assert!(community::minority(&resolved, &t.local.posts).is_none());
+    for _ in 0..2 {
+        supporters_log::close_seasons(&db, "x", "2026-07-01")?
+    }
+    let r = supporters_log::report(&db, "x", "2026-07-01", &snapshot())?;
+    assert_eq!(r["awards"]["2025"][0]["quote"]["id"], q.id);
+    assert_eq!(r["awards"]["2025"][0]["title"], "가장 뜻밖의 적중");
+    assert_eq!(
+        supporters_log::report(&db, "x", "2026-06-30", &snapshot())?["awards"],
+        json!({})
+    );
+    assert_eq!(
+        supporters_log::report(&db, "other", "2026-07-01", &snapshot())?["awards"],
+        json!({})
+    );
+    db.execute("DELETE FROM social_lines WHERE id=?", [q.id])?;
+    assert_eq!(
+        supporters_log::report(&db, "x", "2026-07-01", &snapshot())?["awards"],
+        json!({})
+    );
+    Ok(())
+}
+
+#[test]
+fn rivalry_alias_and_reversal_need_separate_games_and_public_text() -> Result<()> {
+    let (s, _) = community_case();
+    let mut db = Connection::open_in_memory()?;
+    publish_events(
+        &mut db,
+        "A",
+        "2025-08-01",
+        vec![],
+        false,
+        &edition::Context::default(),
+    )?;
+    let authors = [
+        "deckchair",
+        "paperplane",
+        "rotationlab",
+        "bluewave",
+        "standpoint",
+    ];
+    for n in 1i64..=3 {
+        let date = format!("2025-08-0{n}");
+        let event = format!("{date}-m-{n}");
+        let votes = if n == 3 {
+            [-1, 1, -1, -1, 1]
+        } else {
+            [1, -1, 1, 1, -1]
+        };
+        for (i, h) in authors.iter().enumerate() {
+            let alias = if i as i64 + 1 == n {
+                Some("설계자")
+            } else {
+                None
+            };
+            let body = format!(
+                "{} {} {n}",
+                alias.unwrap_or("선수1"),
+                if votes[i] > 0 { "지지" } else { "비판" }
+            );
+            let against = if i == 1 { Some(authors[0]) } else { None };
+            db.execute("INSERT INTO social_lines(scope,event,sequence,idx,version,day,author,display,body,target) VALUES('A',?,0,?,?,?,?,?,?,?)",
+                params![event,i as i64,n,date,h,h,body,against])?;
+            db.execute("INSERT INTO terrace_views VALUES('A',?,?,2025,'1/2000/10','결정력',?,?,?,'팀 경기')",
+                params![db.last_insert_rowid(),n,votes[i],alias,against])?;
+        }
+        let r = supporters_log::report(&db, "A", &date, &s)?;
+        assert_eq!(r["players"]["1"]["alias"].is_object(), n >= 2);
+        assert_eq!(r["players"]["1"]["turn"].is_object(), n == 3);
+        assert_eq!(r["disputes"]["deckchair"]["paperplane"].is_number(), n == 3);
+    }
+    supporters_log::close_seasons(&db, "A", "2026-07-02")?;
+    let r = supporters_log::report(&db, "A", "2026-07-02", &s)?;
+    let awards = r["awards"]["2025"].as_array().unwrap();
+    assert!(!awards.is_empty() && awards.len() <= 2);
+    if awards.len() == 2 {
+        assert_ne!(awards[0]["quote"]["id"], awards[1]["quote"]["id"])
+    }
+    assert_eq!(r["players"]["1"]["games"][0]["counts"], json!([2, 0, 3]));
+    Ok(())
+}
+#[test]
+fn community_snapshot_examples_in_isolated_storage() -> Result<()> {
+    let Some(dir) = std::env::var_os("FM20_SNS_AUDIT") else {
+        return Ok(());
+    };
+    let s: Snapshot = serde_json::from_slice(&std::fs::read(
+        std::path::PathBuf::from(dir).join("save_squad.json"),
+    )?)?;
+    let mut db = Connection::open_in_memory()?;
+    let today = iso(s.year, s.day_code).unwrap();
+    let mut ctx = edition::Context::new(&s, s.club_id.unwrap(), &today, 1);
+    ctx.games.sort_by_key(|f| &f.date);
+    let mut count = 0;
+    let mut named = 0;
+    for f in ctx
+        .games
+        .clone()
+        .into_iter()
+        .filter(|f| competitive(f) && f.date >= season_start(&s, &today))
+    {
+        ctx.version += 1;
+        let list = publish_events(
+            &mut db,
+            "isolated",
+            &f.date,
+            vec![Event::fixture(f)],
+            false,
+            &ctx,
+        )?;
+        let t = list.last().unwrap();
+        let card = t.edition.as_ref().unwrap().community.as_ref().unwrap();
+        assert!(card.topics.len() <= 2);
+        if !card.topics.is_empty() {
+            count += 1
+        }
+        if card.topics.first().is_some_and(|p| p.uid > 0) {
+            named += 1
+        }
+        if f.date.starts_with("2117-09") || f.date.starts_with("2117-10") {
+            println!(
+                "{} {} {:?} {:?}",
+                f.date,
+                t.event.subject(),
+                card.topics
+                    .iter()
+                    .map(|p| (&p.kind, &p.title, &p.fact, &p.before))
+                    .collect::<Vec<_>>(),
+                card.primary.map(|i| &t.local.posts[i].text)
+            );
+        }
+        if f.date == "2117-10-16"
+            && f.sides[f.us].club_uid == Some(630)
+            && f.sides[f.us].score == 4
+            && f.sides[1 - f.us].score == 1
+            && f.goals.iter().any(|g| g.minute == 13)
+        {
+            assert!(
+                card.topics[0].fact.contains("13′·22′")
+                    && card.topics[0].fact.contains("28′")
+                    && card.topics[0].fact.contains("33′")
+            );
+            assert!(
+                card.topics[0]
+                    .before
+                    .as_deref()
+                    .is_some_and(|t| t.contains("09-18"))
+            );
+            assert!(card.topics.iter().any(|p| p.fact.contains("74′")));
+        }
+    }
+    let report = supporters_log::report(&db, "isolated", &today, &s)?;
+    println!(
+        "COMMUNITY {} results, {count} discussions, {named} named, {} profiles",
+        ctx.version - 1,
+        report["players"].as_object().unwrap().len()
+    );
+    assert_eq!(
+        db.query_row("SELECT COUNT(*) FROM social_jobs", [], |r| r
+            .get::<_, i64>(0))?,
+        0
+    );
+    Ok(())
+}
+
+fn community_case() -> (Snapshot, Fixture) {
+    let (_, mut f) = lineup_case();
+    let mut s = snapshot();
+    s.players[0].name = f.lineup[0].name.clone();
+    s.players[0].birth_day = Some(10);
+    f.sides[1].score = 2;
+    f.sides[0].score = 1;
+    f.lineup[0].goals = 2;
+    f.lineup[0].off_minute = Some(28);
+    f.lineup[0].detail = crate::details::PlayerStats::read(&[0; 85]);
+    f.lineup[11].on_minute = Some(28);
+    f.goals = serde_json::from_value(json!([
+       {"side":1,"scorer_uid":1,"minute":13,"added":0,"kind":0},
+       {"side":1,"scorer_uid":1,"minute":22,"added":0,"kind":0},
+       {"side":0,"minute":33,"added":0,"kind":0}
+    ]))
+    .unwrap();
+    (s, f)
+}
+
+#[test]
+fn match_community_is_frozen_and_only_uses_verified_publications() -> Result<()> {
+    let (mut s, mut f) = community_case();
+    let mut db = Connection::open_in_memory()?;
+    let mut dates = vec![];
+    for day in [22, 23] {
+        f.id += 1;
+        f.date = format!("2025-07-{day}");
+        dates.push(f.clone());
+        let ctx = edition::Context {
+            games: dates.iter().collect(),
+            version: day,
+            snapshot: Some(&s),
+            blues: true,
+        };
+        let key = Event::fixture(&f);
+        let a = publish_events(&mut db, "A", &f.date, vec![key.clone()], false, &ctx)?;
+        let b = publish_events(&mut db, "A", &f.date, vec![key.clone()], true, &ctx)?;
+        assert_eq!(serde_json::to_value(&a)?, serde_json::to_value(&b)?);
+        let t = b.last().unwrap();
+        let c = t.edition.as_ref().unwrap().community.as_ref().unwrap();
+        assert_eq!(c.topics[0].kind, match_topics::Kind::Early);
+        assert_eq!(c.opinions.len(), 6);
+        assert!(
+            c.visitors
+                .iter()
+                .all(|g| g.handle.starts_with("stand_team2_"))
+        );
+        assert!(c.popular);
+        assert!(c.topics[0].fact.contains("33′"));
+        assert!(t.local.posts.iter().any(|p| p.text.contains("해트트릭")));
+        if day == 23 {
+            assert_eq!(c.meme.as_deref(), Some("compare"))
+        }
+        let mut batch = Batch {
+            posts: t.local.posts[..2]
+                .iter()
+                .map(|p| Post {
+                    author: p.author.clone(),
+                    text: "부상으로 교체됐네요".into(),
+                    parent: None,
+                    reply: false,
+                    quote: None,
+                    recall: None,
+                })
+                .collect(),
+            ..Default::default()
+        };
+        batch.posts[1].parent = Some(0);
+        batch.posts[1].text = "아쉬워요".into();
+        ai::filter(&mut batch, t, &[]);
+        assert!(batch.posts.is_empty());
+    }
+    let mut next = f.clone();
+    next.date = "2025-07-24".into();
+    next.id += 1;
+    let previous = load_threads(&db, "A", &f.date)?;
+    let ctx = edition::Context {
+        games: dates.iter().collect(),
+        version: 24,
+        snapshot: Some(&s),
+        blues: true,
+    };
+    assert!(match_topics::select(&ctx, &next, &previous, None).is_empty());
+    let count = |sql: &str| db.query_row(sql, [], |r| r.get::<_, i64>(0));
+    assert_eq!(count("SELECT count(*) FROM terrace_views")?, 12);
+    assert_eq!(
+        count(
+            "SELECT count(*) FROM terrace_reactions a JOIN social_lines b ON a.line=b.id WHERE voter=author OR voter LIKE 'stand_%'"
+        )?,
+        0
+    );
+    assert!(count("SELECT count(*) FROM terrace_reactions")? > 100);
+    assert_eq!(count("SELECT count(*) FROM social_jobs")?, 0);
+    let a = supporters_log::report(&db, "A", &f.date, &s)?;
+    assert_eq!(a["players"]["1"]["games"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        supporters_log::report(&db, "B", &f.date, &s)?["players"],
+        json!({})
+    );
+    s.players[0].birth_day = Some(11);
+    assert_eq!(
+        supporters_log::report(&db, "A", &f.date, &s)?["players"],
+        json!({})
+    );
+    let q = &a["players"]["1"]["games"][0]["quote"];
+    let feed = Timeline {
+        db,
+        scope: "A".into(),
+        start: "2026-07-01".into(),
+        threads: vec![],
+    };
+    let event = q["event"].as_str().unwrap();
+    assert!(original(&feed, event, q["id"].as_i64(), &f.date, 24).is_ok());
+    assert!(original(&feed, event, q["id"].as_i64(), &f.date, 22).is_err());
+    assert!(original(&feed, event, q["id"].as_i64(), "2025-07-22", 24).is_err());
+    assert!(original(&feed, event, Some(-1), &f.date, 24).is_err());
+    Ok(())
+}
+
+#[test]
+fn inconsistent_timing_and_missing_history_suppress_claims() {
+    let (s, mut f) = community_case();
+    let ctx = edition::Context {
+        snapshot: Some(&s),
+        version: 1,
+        ..Default::default()
+    };
+    f.goals[1].minute = 28;
+    assert!(match_topics::select(&ctx, &f, &[], None).is_empty());
+    f.goals[1].minute = 22;
+    f.lineup[0].detail.as_mut().unwrap().red_cards = 1;
+    assert!(match_topics::select(&ctx, &f, &[], None).is_empty());
+    f.lineup[0].detail = None;
+    assert!(match_topics::select(&ctx, &f, &[], None).is_empty());
+    f.lineup[1].detail = crate::details::PlayerStats::read(&[0; 85]);
+    f.lineup[1].detail.as_mut().unwrap().key_passes = 4;
+    f.sides[1].score = 1;
+    let topics = match_topics::select(&ctx, &f, &[], None);
+    assert_eq!(topics[0].kind, match_topics::Kind::Creator);
+    f.lineup[2].uid = 2;
+    assert!(match_topics::select(&ctx, &f, &[], None).is_empty());
 }
 
 #[test]
